@@ -67,7 +67,7 @@ export function applyShotIfRequested(sim, env, water, tackle, fishSys, feel, hud
     sim.bobberPos = { x: -0.35, y: 0.08, z: -6.4 };
 
     env.applyMood(sim.getMood());
-    env.applySpot(sim.getSpot());
+    env.applySpot(sim.getSpot(), water);
     const simTime = 6.2;
     water.addRipple(-0.35, -6.4, simTime - 0.42, 1.45);
     water.addRipple(-0.35, -6.4, simTime - 0.18, 1.15);
@@ -97,7 +97,7 @@ export function applyShotIfRequested(sim, env, water, tackle, fishSys, feel, hud
     sim.fishPos = { x: 0.15, y: -0.35, z: -10.5 };
 
     env.applyMood(sim.getMood());
-    env.applySpot(sim.getSpot());
+    env.applySpot(sim.getSpot(), water);
     const simTime = 4.6;
     water.addRipple(0.15, -10.5, simTime - 0.42, 1.4);
     water.addRipple(0.15, -10.5, simTime - 0.16, 1.15);
@@ -136,7 +136,7 @@ export function applyShotIfRequested(sim, env, water, tackle, fishSys, feel, hud
     sim.state = STATES.LANDED;
 
     env.applyMood(sim.getMood());
-    env.applySpot(sim.getSpot());
+    env.applySpot(sim.getSpot(), water);
     const simTime = 5.4;
     fishSys.spawnSplash(-0.35, 1.15, 1.45, 24, 0.45, true);
     hud.refreshStatic();
@@ -172,7 +172,7 @@ export function applyShotIfRequested(sim, env, water, tackle, fishSys, feel, hud
     sim.setMoodById('aurora');
 
     env.applyMood(sim.getMood());
-    env.applySpot(sim.getSpot());
+    env.applySpot(sim.getSpot(), water);
     const simTime = 7.5;
     hud.refreshStatic();
     hud.setModalOpen(true);

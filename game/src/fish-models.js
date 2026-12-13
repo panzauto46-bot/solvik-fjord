@@ -4,63 +4,125 @@ import { sampleWaveHeight } from './water-shader.js';
 
 function createFishSkinTexture(species) {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 128;
+  canvas.width = 512;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d');
 
-  const grad = ctx.createLinearGradient(0, 0, 0, 128);
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
   grad.addColorStop(0.0, species.colors.back);
-  grad.addColorStop(0.45, species.colors.flank);
-  grad.addColorStop(0.82, species.colors.belly);
+  grad.addColorStop(0.42, species.colors.flank);
+  grad.addColorStop(0.76, species.colors.belly);
   grad.addColorStop(1.0, species.colors.belly);
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 128);
+  ctx.fillRect(0, 0, 512, 256);
 
-  // Subtle metallic scale shimmer grid
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-  ctx.lineWidth = 1;
-  for (let x = 8; x < 248; x += 11) {
-    for (let y = 14; y < 104; y += 11) {
+  // Subtle iridescent dorsal sheen band
+  const irid = ctx.createLinearGradient(0, 20, 512, 130);
+  irid.addColorStop(0.0, 'rgba(130, 215, 235, 0.14)');
+  irid.addColorStop(0.5, 'rgba(220, 245, 255, 0.22)');
+  irid.addColorStop(1.0, 'rgba(120, 195, 220, 0.1)');
+  ctx.fillStyle = irid;
+  ctx.fillRect(0, 24, 512, 108);
+
+  // Layered diamond fish scales
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+  ctx.lineWidth = 1.2;
+  for (let x = 14; x < 498; x += 14) {
+    for (let y = 20; y < 210; y += 14) {
+      const ox = ((y / 14) % 2) * 7;
       ctx.beginPath();
-      ctx.arc(x + ((y / 11) % 2) * 5, y, 5, -Math.PI * 0.4, Math.PI * 0.4);
+      ctx.arc(x + ox, y, 7, -Math.PI * 0.42, Math.PI * 0.42);
       ctx.stroke();
     }
   }
 
-  // Species markings: lateral line, vertical bars, or rosette spots
+  // Lateral line
   ctx.strokeStyle = species.colors.stripe;
-  ctx.lineWidth = 2.2;
+  ctx.lineWidth = 3;
+  ctx.globalAlpha = 0.72;
   ctx.beginPath();
-  ctx.moveTo(24, 58);
-  ctx.quadraticCurveTo(128, 52, 232, 62);
+  ctx.moveTo(64, 118);
+  ctx.bezierCurveTo(180, 106, 330, 112, 470, 126);
   ctx.stroke();
+  ctx.globalAlpha = 1;
 
+  // Species markings
   if (species.shape === 'perch') {
     ctx.fillStyle = species.colors.stripe;
-    ctx.globalAlpha = 0.42;
+    ctx.globalAlpha = 0.44;
     for (let b = 0; b < 6; b++) {
-      ctx.fillRect(48 + b * 28, 12, 11, 66);
+      ctx.beginPath();
+      ctx.ellipse(115 + b * 54, 72, 13, 56, 0.08, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.globalAlpha = 1;
   } else if (species.shape === 'trout' || species.shape === 'cod' || species.shape === 'pike') {
     ctx.fillStyle = species.colors.stripe;
-    ctx.globalAlpha = 0.5;
-    for (let s = 0; s < 36; s++) {
-      const sx = 34 + ((s * 43) % 185);
-      const sy = 16 + ((s * 29) % 48);
+    ctx.globalAlpha = 0.48;
+    for (let s = 0; s < 48; s++) {
+      const sx = 72 + ((s * 67) % 368);
+      const sy = 26 + ((s * 43) % 94);
       ctx.beginPath();
-      ctx.arc(sx, sy, 2.4 + (s % 2), 0, Math.PI * 2);
+      ctx.arc(sx, sy, 3.2 + (s % 3) * 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  } else if (species.shape === 'sturgeon') {
+    // Pale bony scute ridges along flank
+    ctx.fillStyle = species.colors.stripe;
+    ctx.globalAlpha = 0.65;
+    for (let b = 0; b < 9; b++) {
+      ctx.beginPath();
+      ctx.moveTo(95 + b * 40, 116);
+      ctx.lineTo(108 + b * 40, 109);
+      ctx.lineTo(118 + b * 40, 118);
+      ctx.closePath();
       ctx.fill();
     }
     ctx.globalAlpha = 1;
   }
 
-  // Gill plate highlight
-  ctx.strokeStyle = 'rgba(18, 24, 30, 0.45)';
-  ctx.lineWidth = 3;
+  // Curved gill operculum + subtle mouth seam
+  ctx.strokeStyle = 'rgba(14, 22, 28, 0.58)';
+  ctx.lineWidth = 4.5;
   ctx.beginPath();
-  ctx.arc(54, 64, 24, -Math.PI * 0.35, Math.PI * 0.35);
+  ctx.arc(98, 126, 46, -Math.PI * 0.34, Math.PI * 0.36);
   ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(225, 240, 248, 0.25)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(102, 126, 46, -Math.PI * 0.3, Math.PI * 0.32);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createFinTexture(finColor) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+
+  ctx.clearRect(0, 0, 128, 128);
+  const grad = ctx.createLinearGradient(0, 0, 128, 128);
+  grad.addColorStop(0.0, finColor);
+  grad.addColorStop(0.75, finColor);
+  grad.addColorStop(1.0, 'rgba(230, 240, 248, 0.65)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+
+  // Delicate translucent fin rays
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+  ctx.lineWidth = 1.6;
+  for (let r = 0; r < 14; r++) {
+    ctx.beginPath();
+    ctx.moveTo(0, 64);
+    ctx.lineTo(128, (r / 13) * 128);
+    ctx.stroke();
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -71,55 +133,62 @@ function createFishMesh(species, isSilhouette = false) {
   const group = new THREE.Group();
   const shapeType = species.shape;
 
-  // Profile dimensions per body morphology
-  let len = 1.05;
+  let len = 1.08;
   let height = 0.21;
   let width = 0.13;
   if (shapeType === 'pike') {
-    len = 1.24;
-    height = 0.16;
+    len = 1.26;
+    height = 0.155;
     width = 0.11;
   } else if (shapeType === 'flat') {
-    len = 0.88;
-    height = 0.08;
+    len = 0.9;
+    height = 0.085;
     width = 0.42;
   } else if (shapeType === 'cod') {
-    len = 1.02;
-    height = 0.26;
+    len = 1.04;
+    height = 0.255;
     width = 0.18;
   } else if (shapeType === 'sturgeon') {
-    len = 1.32;
-    height = 0.21;
+    len = 1.34;
+    height = 0.205;
     width = 0.18;
   } else if (shapeType === 'perch') {
-    len = 0.78;
-    height = 0.25;
+    len = 0.8;
+    height = 0.245;
     width = 0.14;
   }
 
-  const bodyGeo = new THREE.SphereGeometry(0.5, 24, 16);
+  // Higher-resolution body mesh for smooth vertex-level spine flexion
+  const bodyGeo = new THREE.SphereGeometry(0.5, 36, 22);
   const pos = bodyGeo.attributes.position;
   const uv = bodyGeo.attributes.uv;
   for (let i = 0; i < pos.count; i++) {
-    let x = pos.getX(i); // -0.5..0.5 (head at -0.5, tail at +0.5)
+    let x = pos.getX(i); // -0.5 head .. +0.5 tail
     let y = pos.getY(i);
     let z = pos.getZ(i);
 
-    const t = x + 0.5; // 0 head -> 1 tail
-    // Taper body toward snout and slender caudal peduncle
-    let profile = Math.sin(Math.pow(t, 0.72) * Math.PI);
-    profile = Math.max(0.14, profile);
-    if (t > 0.78) profile *= 0.65;
+    const t = x + 0.5; // 0 snout -> 1 tail
+    // Sleek hydrodynamic fusiform profile tapering cleanly to caudal peduncle
+    let profile = Math.sin(Math.pow(t, 0.66) * Math.PI);
+    profile = Math.max(0.11, profile);
+    if (t > 0.72) {
+      const tailTaper = (t - 0.72) / 0.28;
+      profile *= 1.0 - tailTaper * 0.48;
+    }
 
+    // Subtle snout contour & slightly fuller shoulder
+    const snoutLift = t < 0.16 ? (0.16 - t) * 0.08 : 0;
     x = x * len;
-    y = y * height * (0.45 + profile * 0.95);
-    z = z * width * (0.42 + profile * 0.9);
+    y = y * height * (0.42 + profile * 0.96) + snoutLift;
+    z = z * width * (0.38 + profile * 0.94);
     pos.setXYZ(i, x, y, z);
 
-    // Map UVs so head->tail maps cleanly left->right and back->belly maps top->bottom
-    uv.setXY(i, t, 0.5 + (pos.getY(i) / Math.max(0.05, height)));
+    uv.setXY(i, t, 0.5 + pos.getY(i) / Math.max(0.05, height));
   }
   bodyGeo.computeVertexNormals();
+
+  // Save neutral undeformed vertex positions for fluid S-curve spine animation
+  const basePositions = new Float32Array(pos.array);
 
   const bodyMat = isSilhouette
     ? new THREE.MeshStandardMaterial({
@@ -130,10 +199,10 @@ function createFishMesh(species, isSilhouette = false) {
       })
     : new THREE.MeshPhysicalMaterial({
         map: createFishSkinTexture(species),
-        roughness: 0.2,
-        metalness: 0.15,
-        clearcoat: 0.92,
-        clearcoatRoughness: 0.12,
+        roughness: 0.18,
+        metalness: 0.16,
+        clearcoat: 0.94,
+        clearcoatRoughness: 0.1,
       });
 
   const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
@@ -143,78 +212,149 @@ function createFishMesh(species, isSilhouette = false) {
   const finMat = isSilhouette
     ? bodyMat
     : new THREE.MeshPhysicalMaterial({
-        color: species.colors.fin,
-        roughness: 0.35,
-        clearcoat: 0.6,
+        map: createFinTexture(species.colors.fin),
+        roughness: 0.32,
+        clearcoat: 0.58,
         transparent: true,
         opacity: 0.88,
         side: THREE.DoubleSide,
       });
 
-  // Tail pivot for swimming flex
+  // Curved forked caudal tail fin
   const tailPivot = new THREE.Group();
-  tailPivot.position.set(len * 0.44, 0, 0);
+  const tailBaseX = len * 0.45;
+  tailPivot.position.set(tailBaseX, 0, 0);
 
   const tailShape = new THREE.Shape();
-  tailShape.moveTo(0, 0.03);
-  tailShape.lineTo(len * 0.24, height * 0.68);
-  tailShape.lineTo(len * 0.17, 0);
-  tailShape.lineTo(len * 0.24, -height * 0.64);
-  tailShape.lineTo(0, -0.03);
+  tailShape.moveTo(0, 0.025);
+  tailShape.quadraticCurveTo(len * 0.12, height * 0.48, len * 0.26, height * 0.78);
+  tailShape.quadraticCurveTo(len * 0.17, height * 0.18, len * 0.15, 0);
+  tailShape.quadraticCurveTo(len * 0.17, -height * 0.18, len * 0.26, -height * 0.74);
+  tailShape.quadraticCurveTo(len * 0.12, -height * 0.46, 0, -0.025);
   tailShape.closePath();
 
-  const tailMesh = new THREE.Mesh(new THREE.ShapeGeometry(tailShape), finMat);
+  const tailMesh = new THREE.Mesh(new THREE.ShapeGeometry(tailShape, 12), finMat);
   tailPivot.add(tailMesh);
   group.add(tailPivot);
 
-  // Dorsal fin
+  // Swept dorsal fin
   const dorsalShape = new THREE.Shape();
-  dorsalShape.moveTo(-len * 0.08, height * 0.38);
-  dorsalShape.lineTo(len * 0.06, height * 0.92);
-  dorsalShape.lineTo(len * 0.2, height * 0.34);
+  dorsalShape.moveTo(-len * 0.08, height * 0.36);
+  dorsalShape.quadraticCurveTo(len * 0.01, height * 0.98, len * 0.12, height * 0.84);
+  dorsalShape.quadraticCurveTo(len * 0.17, height * 0.54, len * 0.21, height * 0.32);
   dorsalShape.closePath();
-  const dorsal = new THREE.Mesh(new THREE.ShapeGeometry(dorsalShape), finMat);
+  const dorsal = new THREE.Mesh(new THREE.ShapeGeometry(dorsalShape, 10), finMat);
   group.add(dorsal);
 
-  // Anal & Pelvic fins
-  const analShape = new THREE.Shape();
-  analShape.moveTo(len * 0.1, -height * 0.32);
-  analShape.lineTo(len * 0.19, -height * 0.66);
-  analShape.lineTo(len * 0.27, -height * 0.26);
-  analShape.closePath();
-  const anal = new THREE.Mesh(new THREE.ShapeGeometry(analShape), finMat);
-  group.add(anal);
+  // Adipose fin on salmonids
+  if (shapeType === 'trout') {
+    const adShape = new THREE.Shape();
+    adShape.moveTo(len * 0.26, height * 0.26);
+    adShape.quadraticCurveTo(len * 0.31, height * 0.46, len * 0.35, height * 0.2);
+    adShape.closePath();
+    group.add(new THREE.Mesh(new THREE.ShapeGeometry(adShape, 6), finMat));
+  }
 
-  // Pectoral fins
-  const pecGeo = new THREE.BufferGeometry();
-  const pecVerts = new Float32Array([
-    0, 0, 0,
-    len * 0.18, -height * 0.12, width * 0.55,
-    len * 0.14, -height * 0.28, width * 0.22,
-  ]);
-  pecGeo.setAttribute('position', new THREE.BufferAttribute(pecVerts, 3));
-  pecGeo.computeVertexNormals();
+  // Swept anal & pelvic fins
+  const analShape = new THREE.Shape();
+  analShape.moveTo(len * 0.12, -height * 0.28);
+  analShape.quadraticCurveTo(len * 0.2, -height * 0.68, len * 0.28, -height * 0.22);
+  analShape.closePath();
+  group.add(new THREE.Mesh(new THREE.ShapeGeometry(analShape, 8), finMat));
+
+  const pelvicShape = new THREE.Shape();
+  pelvicShape.moveTo(-len * 0.04, -height * 0.36);
+  pelvicShape.quadraticCurveTo(len * 0.04, -height * 0.66, len * 0.11, -height * 0.32);
+  pelvicShape.closePath();
+  group.add(new THREE.Mesh(new THREE.ShapeGeometry(pelvicShape, 8), finMat));
+
+  // Curved organic pectoral fins (attached to pectoral pivot for subtle flutter)
+  const pecShape = new THREE.Shape();
+  pecShape.moveTo(0, 0);
+  pecShape.quadraticCurveTo(len * 0.11, 0.02, len * 0.19, -height * 0.16);
+  pecShape.quadraticCurveTo(len * 0.1, -height * 0.26, 0, -height * 0.08);
+  pecShape.closePath();
+  const pecGeo = new THREE.ShapeGeometry(pecShape, 8);
+  pecGeo.rotateY(-0.48);
+
   const pecL = new THREE.Mesh(pecGeo, finMat);
-  pecL.position.set(-len * 0.18, -height * 0.14, width * 0.42);
+  pecL.position.set(-len * 0.19, -height * 0.14, width * 0.38);
   const pecR = pecL.clone();
   pecR.scale.z = -1;
-  pecR.position.z = -width * 0.42;
+  pecR.position.z = -width * 0.38;
   group.add(pecL, pecR);
 
   if (!isSilhouette) {
-    // Realistic glossy eye pair
-    const eyeMat = new THREE.MeshStandardMaterial({ color: 0xe8d99c, roughness: 0.15, metalness: 0.2 });
-    const pupilMat = new THREE.MeshBasicMaterial({ color: 0x090b0f });
+    // Realistic sculpted glossy eyes recessed cleanly into head contour
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0x161f26, roughness: 0.45 });
+    const irisMat = new THREE.MeshStandardMaterial({ color: 0xe3cb84, roughness: 0.16, metalness: 0.45 });
+    const pupilMat = new THREE.MeshPhysicalMaterial({ color: 0x05070a, roughness: 0.04, clearcoat: 1.0 });
+    const catchMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
     for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(height * 0.11, 10, 8), eyeMat);
-      eye.position.set(-len * 0.34, height * 0.12, side * width * 0.37);
-      const pupil = new THREE.Mesh(new THREE.SphereGeometry(height * 0.06, 8, 6), pupilMat);
-      pupil.position.set(-len * 0.355, height * 0.12, side * width * 0.42);
-      group.add(eye, pupil);
+      const eyeGroup = new THREE.Group();
+      eyeGroup.position.set(-len * 0.31, height * 0.1, side * width * 0.37);
+      eyeGroup.rotation.y = side * 0.24;
+
+      const socket = new THREE.Mesh(new THREE.TorusGeometry(height * 0.105, height * 0.022, 8, 16), rimMat);
+      socket.position.z = side * 0.002;
+
+      const eyeball = new THREE.Mesh(new THREE.SphereGeometry(height * 0.1, 14, 10), irisMat);
+      eyeball.scale.set(1.0, 1.0, 0.36);
+      eyeball.position.z = side * 0.004;
+
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(height * 0.06, 12, 10), pupilMat);
+      pupil.scale.set(1.0, 1.0, 0.38);
+      pupil.position.z = side * 0.018;
+
+      const glint = new THREE.Mesh(new THREE.SphereGeometry(height * 0.022, 8, 6), catchMat);
+      glint.position.set(-height * 0.025, height * 0.028, side * 0.036);
+
+      eyeGroup.add(socket, eyeball, pupil, glint);
+      group.add(eyeGroup);
     }
   }
 
-  return { group, tailPivot, length: len };
+  return {
+    group,
+    bodyGeo,
+    basePositions,
+    tailPivot,
+    tailBaseX,
+    pecL,
+    pecR,
+    dorsal,
+    length: len,
+  };
+}
+
+function applySpineFlexion(fishMesh, phase, waveAmp, archAmount = 0) {
+  const { bodyGeo, basePositions, tailPivot, tailBaseX, length } = fishMesh;
+  const pos = bodyGeo.attributes.position;
+  const count = pos.count;
+  const halfLen = length * 0.5;
+
+  for (let i = 0; i < count; i++) {
+    const bx = basePositions[i * 3];
+    const by = basePositions[i * 3 + 1];
+    const bz = basePositions[i * 3 + 2];
+
+    const t = THREE.MathUtils.clamp((bx + halfLen) / length, 0, 1); // 0 snout .. 1 tail
+    const flexWeight = Math.pow(t, 1.35);
+    const sWave = Math.sin(t * 4.6 - phase) * waveAmp * flexWeight;
+    const arch = Math.sin(t * Math.PI) * archAmount;
+
+    pos.setXYZ(i, bx, by + arch * 0.18, bz + sWave + arch * 0.85);
+  }
+  pos.needsUpdate = true;
+
+  // Align tail fin pivot seamlessly with deformed caudal peduncle
+  const tEnd = 0.95;
+  const endWave = Math.sin(tEnd * 4.6 - phase) * waveAmp * Math.pow(tEnd, 1.35);
+  const endArch = Math.sin(tEnd * Math.PI) * archAmount;
+  const dWave = Math.cos(tEnd * 4.6 - phase) * 4.6 * waveAmp * Math.pow(tEnd, 1.35) / length;
+  tailPivot.position.set(tailBaseX, endArch * 0.18, endWave + endArch * 0.85);
+  tailPivot.rotation.y = -dWave * 0.55;
 }
 
 export function createFishAndSplashSystem(scene) {
@@ -227,13 +367,12 @@ export function createFishAndSplashSystem(scene) {
     return fishCache.get(species.id);
   }
 
-  // Active hooked/caught 3D fish container
   const activeHolder = new THREE.Group();
   scene.add(activeHolder);
   let activeVisual = null;
   let activeSpeciesId = null;
 
-  // Ambient underwater swimming fish silhouettes
+  // Ambient underwater swimming fish silhouettes with live S-curve swim motion
   const ambientSchool = [];
   const schoolSeeds = [
     { x: -3.2, z: -12.5, phase: 0.4, speed: 0.65, radius: 2.2 },
@@ -253,9 +392,9 @@ export function createFishAndSplashSystem(scene) {
     ambientSchool.push({ ...f, seed: s });
   }
 
-  // 3D Water droplet & splash spray particle pool
-  const MAX_DROPLETS = 180;
-  const dropGeo = new THREE.SphereGeometry(0.036, 6, 5);
+  // Enhanced 3D water droplet & misty splash spray pool
+  const MAX_DROPLETS = 240;
+  const dropGeo = new THREE.SphereGeometry(0.035, 6, 5);
   const dropMat = new THREE.MeshPhysicalMaterial({
     color: 0xf4fbff,
     emissive: 0x3b5868,
@@ -289,8 +428,8 @@ export function createFishAndSplashSystem(scene) {
       const d = droplets[dropCursor];
       dropCursor = (dropCursor + 1) % MAX_DROPLETS;
       const angle = deterministic ? (i / count) * Math.PI * 2 + (i % 3) * 0.3 : Math.random() * Math.PI * 2;
-      const spd = (deterministic ? 0.8 + (i % 7) * 0.42 : 0.8 + Math.random() * 2.8) * power;
-      const up = (deterministic ? 1.1 + (i % 6) * 0.72 : 1.4 + Math.random() * 3.4) * power;
+      const spd = (deterministic ? 0.75 + (i % 7) * 0.42 : 0.8 + Math.random() * 2.8) * power;
+      const up = (deterministic ? 1.15 + (i % 6) * 0.74 : 1.4 + Math.random() * 3.5) * power;
       d.alive = true;
       d.x = x + Math.cos(angle) * (0.08 + (i % 4) * 0.08);
       d.y = y + 0.04 + (deterministic ? (i % 5) * 0.14 : 0);
@@ -300,7 +439,7 @@ export function createFishAndSplashSystem(scene) {
       d.vz = Math.sin(angle) * spd;
       d.life = deterministic ? (i % 4) * 0.08 : 0;
       d.maxLife = 0.58 + (i % 5) * 0.12;
-      d.scale = (0.5 + (i % 4) * 0.28) * Math.min(1.4, power);
+      d.scale = (0.48 + (i % 4) * 0.28) * Math.min(1.4, power);
     }
   }
 
@@ -318,7 +457,7 @@ export function createFishAndSplashSystem(scene) {
     update(dt, time, sim, camera) {
       const spot = sim.getSpot();
 
-      // Update ambient underwater fish silhouettes
+      // Update ambient underwater fish silhouettes with smooth S-curve swim flexion
       for (const item of ambientSchool) {
         const s = item.seed;
         const approaching =
@@ -339,11 +478,11 @@ export function createFishAndSplashSystem(scene) {
         const waveY = sampleWaveHeight(fx, fz, time, spot.chop);
         item.group.position.set(fx, waveY - 0.14, fz);
         item.group.rotation.set(0, yaw, 0);
-        item.tailPivot.rotation.y = Math.sin(time * 9.0 + s.phase) * 0.32;
+        applySpineFlexion(item, time * 7.5 + s.phase, 0.075, 0);
       }
 
-      // Update hooked or landed 3D fish
-      if (sim.state === STATES.FIGHTING && sim.activeFish) {
+      // Update hooked or landed 3D fish with fluid S-curve body dynamics
+      if (sim.state === STATES.FIGHTING && sim.activeFish && activeVisual !== undefined) {
         ensureActiveSpecies(sim.activeFish.species);
         activeHolder.visible = true;
         const f = sim.activeFish;
@@ -355,17 +494,20 @@ export function createFishAndSplashSystem(scene) {
         const waveY = sampleWaveHeight(fx, fz, time, spot.chop);
 
         if (sim.fishBehavior === FISH_BEHAVIOR.BREACH) {
-          // High dynamic arc leap out of water, broadside to camera so species silhouette reads clearly
           const arcY = Math.sin(sim.breachArc * Math.PI) * 1.85;
           activeHolder.position.set(fx, waveY + arcY + 0.18, fz);
-          const pitch = Math.cos(sim.breachArc * Math.PI) * 0.55;
-          activeHolder.rotation.set(0.12, -0.22 * sim.breachCounterDir, pitch);
-          activeVisual.tailPivot.rotation.y = Math.sin(time * 24) * 0.42;
+          const pitch = Math.cos(sim.breachArc * Math.PI) * 0.45;
+          activeHolder.rotation.set(0.14, -0.22 * sim.breachCounterDir, pitch);
+          // Dynamic arched mid-air leap + rapid tail thrash
+          const arch = Math.sin(sim.breachArc * Math.PI) * 0.14 * sim.breachCounterDir;
+          applySpineFlexion(activeVisual, time * 20.0, 0.095, arch);
+          activeVisual.pecL.rotation.x = Math.sin(time * 18) * 0.35;
+          activeVisual.pecR.rotation.x = -Math.sin(time * 18) * 0.35;
         } else {
           activeHolder.position.set(fx, waveY + sim.fishPos.y, fz);
           const swimYaw = Math.sin(time * 3.5) * 0.65 + Math.PI * 0.35;
           activeHolder.rotation.set(0, swimYaw, Math.sin(time * 6) * 0.12);
-          activeVisual.tailPivot.rotation.y = Math.sin(time * 16) * 0.38;
+          applySpineFlexion(activeVisual, time * 14.0, 0.1, 0);
         }
       } else if (sim.state === STATES.LANDED && sim.lastCatch) {
         const c = sim.lastCatch;
@@ -375,10 +517,12 @@ export function createFishAndSplashSystem(scene) {
         activeHolder.scale.setScalar(showScale);
 
         const baseX = spot.cameraPos[0] * 0.35;
-        // Showcase fish cleanly in sunlit foreground above the water
         activeHolder.position.set(baseX, 1.55 + Math.sin(time * 2.2) * 0.04, 1.45);
-        activeHolder.rotation.set(0.08, Math.sin(time * 0.9) * 0.25 + 0.12, Math.sin(time * 3.1) * 0.05);
-        activeVisual.tailPivot.rotation.y = Math.sin(time * 7.5) * 0.24;
+        activeHolder.rotation.set(0.08, Math.sin(time * 0.9) * 0.2 + 0.12, Math.sin(time * 3.1) * 0.04);
+        // Gentle living S-curve tail & pectoral flutter while showcased
+        applySpineFlexion(activeVisual, time * 6.2, 0.055, 0.02);
+        activeVisual.pecL.rotation.x = Math.sin(time * 5.0) * 0.2;
+        activeVisual.pecR.rotation.x = Math.sin(time * 5.0) * 0.2;
       } else {
         activeHolder.visible = false;
       }

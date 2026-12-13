@@ -40,14 +40,14 @@ const feel = createCameraFeel(camera);
 const hud = createHud(sim, audio, () => hud.refreshStatic());
 
 env.applyMood(sim.getMood());
-env.applySpot(sim.getSpot());
+env.applySpot(sim.getSpot(), water);
 
 // Wire simulation events to 3D effects, camera feel, and Web Audio
 let elapsedSimTime = 0;
 
 sim.onEvent((type, payload) => {
   if (type === 'spot_change') {
-    env.applySpot(payload.spot);
+    env.applySpot(payload.spot, water);
     hud.refreshStatic();
   } else if (type === 'mood_change') {
     env.applyMood(payload.mood);
