@@ -792,7 +792,7 @@ export function createEnvironment(scene, renderer, pbrAssets) {
   return {
     applyMood: applyMoodInternal,
 
-    applySpot(spot, waterSys = null) {
+    applySpot(spot, waterSys = null, sim = null) {
       props.pierRocks.visible = spot.id === 'pier';
       props.basaltGroup.visible = spot.id === 'reef';
       props.glacialGroup.visible = spot.id === 'trench';
@@ -803,15 +803,14 @@ export function createEnvironment(scene, renderer, pbrAssets) {
       } else {
         pier.group.position.set(0, 0, 0);
       }
-      if (waterSys) {
-        const obs =
-          spot.id === 'reef'
-            ? props.basaltObs
-            : spot.id === 'trench'
-            ? props.glacialObs
-            : props.pierObs;
-        waterSys.setObstacles(obs);
-      }
+      const obs =
+        spot.id === 'reef'
+          ? props.basaltObs
+          : spot.id === 'trench'
+          ? props.glacialObs
+          : props.pierObs;
+      if (waterSys) waterSys.setObstacles(obs);
+      if (sim) sim.setObstacles(obs);
     },
 
     update(time, spot) {

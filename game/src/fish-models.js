@@ -314,6 +314,9 @@ function createFishMesh(species, isSilhouette = false, pbrAssets = null) {
   pecR.position.z = -width * 0.38;
   group.add(pecL, pecR);
 
+  let mouthSocket = null;
+  let hookAssembly = null;
+
   if (!isSilhouette) {
     // Realistic sculpted glossy eyes recessed cleanly into head contour
     const rimMat = new THREE.MeshStandardMaterial({ color: 0x161f26, roughness: 0.45 });
@@ -343,6 +346,30 @@ function createFishMesh(species, isSilhouette = false, pbrAssets = null) {
       eyeGroup.add(socket, eyeball, pupil, glint);
       group.add(eyeGroup);
     }
+
+    // Mouth/jaw anchor socket + visible metallic J-hook & barrel swivel
+    mouthSocket = new THREE.Object3D();
+    mouthSocket.position.set(-len * 0.49, -0.015, 0);
+    group.add(mouthSocket);
+
+    hookAssembly = new THREE.Group();
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0xd0dce6, metalness: 0.92, roughness: 0.2 });
+    const brassSwivelMat = new THREE.MeshStandardMaterial({ color: 0xc9a050, metalness: 0.88, roughness: 0.25 });
+
+    const hookCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.022, 0.018, 0),
+      new THREE.Vector3(-0.002, 0.004, 0),
+      new THREE.Vector3(0.015, -0.018, 0),
+      new THREE.Vector3(0.032, -0.004, 0),
+      new THREE.Vector3(0.026, 0.016, 0),
+    ]);
+    const jHook = new THREE.Mesh(new THREE.TubeGeometry(hookCurve, 12, 0.0045, 6, false), steelMat);
+    const swivelBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.024, 8), brassSwivelMat);
+    swivelBarrel.rotation.z = Math.PI * 0.35;
+    swivelBarrel.position.set(-0.034, 0.026, 0);
+    hookAssembly.add(jHook, swivelBarrel);
+    hookAssembly.visible = false;
+    mouthSocket.add(hookAssembly);
   }
 
   return {
@@ -354,6 +381,8 @@ function createFishMesh(species, isSilhouette = false, pbrAssets = null) {
     pecL,
     pecR,
     dorsal,
+    mouthSocket,
+    hookAssembly,
     length: len,
   };
 }
@@ -481,8 +510,27 @@ export function createFishAndSplashSystem(scene, pbrAssets) {
     activeSpeciesId = species.id;
   }
 
+  let smoothYaw = 0;
+  let smoothPitch = 0;
+  let smoothRoll = 0;
+
+  function lerpAngle(a, b, t) {
+    let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (diff < -Math.PI) diff += Math.PI * 2;
+    return a + diff * t;
+  }
+
   return {
     spawnSplash,
+
+    getHookWorldPosition(targetVec) {
+      if (activeVisual && activeVisual.mouthSocket && activeHolder.visible) {
+        activeHolder.updateMatrixWorld(true);
+        activeVisual.mouthSocket.getWorldPosition(targetVec);
+        return true;
+      }
+      return false;
+    },
 
     update(dt, time, sim, camera) {
       const spot = sim.getSpot();
@@ -511,10 +559,17 @@ export function createFishAndSplashSystem(scene, pbrAssets) {
         applySpineFlexion(item, time * 7.5 + s.phase, 0.075, 0);
       }
 
-      // Update hooked or landed 3D fish with fluid S-curve body dynamics
-      if (sim.state === STATES.FIGHTING && sim.activeFish && activeVisual !== undefined) {
+      const isHookedState =
+        sim.state === STATES.HOOKSET ||
+        sim.state === STATES.FIGHTING ||
+        sim.state === STATES.LANDING;
+
+      // Update hooked or landed 3D fish with fluid S-curve body dynamics & velocity orientation
+      if (isHookedState && sim.activeFish) {
         ensureActiveSpecies(sim.activeFish.species);
         activeHolder.visible = true;
+        if (activeVisual.hookAssembly) activeVisual.hookAssembly.visible = true;
+
         const f = sim.activeFish;
         const scale = f.sizeScale * 1.55;
         activeHolder.scale.setScalar(scale);
@@ -523,36 +578,63 @@ export function createFishAndSplashSystem(scene, pbrAssets) {
         const fz = sim.fishPos.z;
         const waveY = sampleWaveHeight(fx, fz, time, spot.chop);
 
-        if (sim.fishBehavior === FISH_BEHAVIOR.BREACH) {
+        const vx = sim.fishVel?.x ?? -1;
+        const vy = sim.fishVel?.y ?? 0;
+        const vz = sim.fishVel?.z ?? 0;
+        const hSpd = Math.hypot(vx, vz);
+
+        if (sim.state === STATES.LANDING) {
+          activeHolder.position.set(fx, sim.fishPos.y, fz);
+          smoothYaw = lerpAngle(smoothYaw, 0.18, Math.min(1, dt * 8));
+          smoothPitch = THREE.MathUtils.lerp(smoothPitch, -0.18, Math.min(1, dt * 8));
+          smoothRoll = THREE.MathUtils.lerp(smoothRoll, 0.08, Math.min(1, dt * 8));
+          activeHolder.rotation.set(smoothRoll, smoothYaw, smoothPitch);
+          applySpineFlexion(activeVisual, time * 11.0, 0.075, 0.03);
+        } else if (sim.fishBehavior === FISH_BEHAVIOR.BREACH) {
           const arcY = Math.sin(sim.breachArc * Math.PI) * 1.85;
           activeHolder.position.set(fx, waveY + arcY + 0.18, fz);
-          const pitch = Math.cos(sim.breachArc * Math.PI) * 0.45;
-          activeHolder.rotation.set(0.14, -0.22 * sim.breachCounterDir, pitch);
-          // Dynamic arched mid-air leap + rapid tail thrash
+          const targetYaw = hSpd > 0.25 ? Math.atan2(vz, -vx) : -0.22 * sim.breachCounterDir;
+          const targetPitch = -Math.cos(sim.breachArc * Math.PI) * 0.45;
+          smoothYaw = lerpAngle(smoothYaw, targetYaw, Math.min(1, dt * 10));
+          smoothPitch = THREE.MathUtils.lerp(smoothPitch, targetPitch, Math.min(1, dt * 10));
+          smoothRoll = THREE.MathUtils.lerp(smoothRoll, 0.14 * sim.breachCounterDir, Math.min(1, dt * 10));
+          activeHolder.rotation.set(smoothRoll, smoothYaw, smoothPitch);
+
           const arch = Math.sin(sim.breachArc * Math.PI) * 0.14 * sim.breachCounterDir;
           applySpineFlexion(activeVisual, time * 20.0, 0.095, arch);
           activeVisual.pecL.rotation.x = Math.sin(time * 18) * 0.35;
           activeVisual.pecR.rotation.x = -Math.sin(time * 18) * 0.35;
         } else {
           activeHolder.position.set(fx, waveY + sim.fishPos.y, fz);
-          const swimYaw = Math.sin(time * 3.5) * 0.65 + Math.PI * 0.35;
-          activeHolder.rotation.set(0, swimYaw, Math.sin(time * 6) * 0.12);
+          const targetYaw = hSpd > 0.12 ? Math.atan2(vz, -vx) : smoothYaw;
+          const targetPitch = hSpd > 0.12 ? THREE.MathUtils.clamp(-Math.atan2(vy, hSpd), -0.65, 0.65) : 0;
+          let yawDiff = ((targetYaw - smoothYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+          if (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+          const targetRoll = THREE.MathUtils.clamp(yawDiff * 0.45, -0.35, 0.35);
+
+          smoothYaw = lerpAngle(smoothYaw, targetYaw, Math.min(1, dt * 9));
+          smoothPitch = THREE.MathUtils.lerp(smoothPitch, targetPitch, Math.min(1, dt * 8));
+          smoothRoll = THREE.MathUtils.lerp(smoothRoll, targetRoll, Math.min(1, dt * 8));
+          activeHolder.rotation.set(smoothRoll, smoothYaw, smoothPitch);
           applySpineFlexion(activeVisual, time * 14.0, 0.1, 0);
         }
+        activeHolder.updateMatrixWorld(true);
       } else if (sim.state === STATES.LANDED && sim.lastCatch) {
         const c = sim.lastCatch;
         ensureActiveSpecies(c.fish.species);
         activeHolder.visible = true;
+        if (activeVisual.hookAssembly) activeVisual.hookAssembly.visible = false;
+
         const showScale = Math.min(2.15, Math.max(1.25, c.fish.sizeScale * 1.55));
         activeHolder.scale.setScalar(showScale);
 
         const baseX = spot.cameraPos[0] * 0.35;
         activeHolder.position.set(baseX, 1.55 + Math.sin(time * 2.2) * 0.04, 1.45);
         activeHolder.rotation.set(0.08, Math.sin(time * 0.9) * 0.2 + 0.12, Math.sin(time * 3.1) * 0.04);
-        // Gentle living S-curve tail & pectoral flutter while showcased
         applySpineFlexion(activeVisual, time * 6.2, 0.055, 0.02);
         activeVisual.pecL.rotation.x = Math.sin(time * 5.0) * 0.2;
         activeVisual.pecR.rotation.x = Math.sin(time * 5.0) * 0.2;
+        activeHolder.updateMatrixWorld(true);
       } else {
         activeHolder.visible = false;
       }

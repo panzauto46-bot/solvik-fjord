@@ -21,7 +21,6 @@ function createCorkGripGeometry() {
 function createAerodynamicBobber(darkMetal) {
   const bobberGroup = new THREE.Group();
 
-  // Top crimson pear dome
   const topPts = [
     new THREE.Vector2(0.001, 0.115),
     new THREE.Vector2(0.042, 0.095),
@@ -36,14 +35,12 @@ function createAerodynamicBobber(darkMetal) {
   });
   bobberGroup.add(new THREE.Mesh(topGeo, topMat));
 
-  // Brass waist collar
   const collar = new THREE.Mesh(
     new THREE.CylinderGeometry(0.1, 0.1, 0.018, 20),
     new THREE.MeshStandardMaterial({ color: 0xc9a359, metalness: 0.85, roughness: 0.25 })
   );
   bobberGroup.add(collar);
 
-  // Tapered cream lower teardrop belly
   const botPts = [
     new THREE.Vector2(0.098, 0.0),
     new THREE.Vector2(0.082, -0.045),
@@ -59,7 +56,6 @@ function createAerodynamicBobber(darkMetal) {
   });
   bobberGroup.add(new THREE.Mesh(botGeo, botMat));
 
-  // Slender high-vis amber strike antenna + weighted keel
   const antenna = new THREE.Mesh(
     new THREE.CylinderGeometry(0.008, 0.013, 0.24, 10),
     new THREE.MeshStandardMaterial({ color: 0xffd266, emissive: 0xff9d36, emissiveIntensity: 0.55 })
@@ -79,6 +75,84 @@ function createAerodynamicBobber(darkMetal) {
   return bobberGroup;
 }
 
+function createPreallocatedTube(tubularSegments, radialSegs, material) {
+  const ringCount = tubularSegments + 1;
+  const vertsPerRing = radialSegs + 1;
+  const vertCount = ringCount * vertsPerRing;
+
+  const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  const indices = new Uint16Array(tubularSegments * radialSegs * 6);
+
+  let idx = 0;
+  for (let i = 0; i < tubularSegments; i++) {
+    for (let j = 0; j < radialSegs; j++) {
+      const a = i * vertsPerRing + j;
+      const b = (i + 1) * vertsPerRing + j;
+      const c = (i + 1) * vertsPerRing + (j + 1);
+      const d = i * vertsPerRing + (j + 1);
+      indices[idx++] = a;
+      indices[idx++] = b;
+      indices[idx++] = d;
+      indices[idx++] = b;
+      indices[idx++] = c;
+      indices[idx++] = d;
+    }
+  }
+
+  const posAttr = new THREE.BufferAttribute(positions, 3);
+  posAttr.setUsage(THREE.DynamicDrawUsage);
+  const normAttr = new THREE.BufferAttribute(normals, 3);
+  normAttr.setUsage(THREE.DynamicDrawUsage);
+
+  const geom = new THREE.BufferGeometry();
+  geom.setIndex(new THREE.BufferAttribute(indices, 1));
+  geom.setAttribute('position', posAttr);
+  geom.setAttribute('normal', normAttr);
+
+  const mesh = new THREE.Mesh(geom, material);
+  mesh.frustumCulled = false;
+
+  const tmpP = new THREE.Vector3();
+
+  return {
+    mesh,
+    update(curve, radiusStart, radiusEnd) {
+      const frames = curve.computeFrenetFrames(tubularSegments, false);
+      let vIdx = 0;
+
+      for (let i = 0; i <= tubularSegments; i++) {
+        const t = i / tubularSegments;
+        curve.getPointAt(t, tmpP);
+        const N = frames.normals[i];
+        const B = frames.binormals[i];
+        const r = radiusStart + (radiusEnd - radiusStart) * t;
+
+        for (let j = 0; j <= radialSegs; j++) {
+          const theta = (j / radialSegs) * Math.PI * 2;
+          const sin = Math.sin(theta);
+          const cos = -Math.cos(theta);
+          const nx = cos * N.x + sin * B.x;
+          const ny = cos * N.y + sin * B.y;
+          const nz = cos * N.z + sin * B.z;
+
+          normals[vIdx] = nx;
+          normals[vIdx + 1] = ny;
+          normals[vIdx + 2] = nz;
+          positions[vIdx] = tmpP.x + r * nx;
+          positions[vIdx + 1] = tmpP.y + r * ny;
+          positions[vIdx + 2] = tmpP.z + r * nz;
+          vIdx += 3;
+        }
+      }
+
+      posAttr.needsUpdate = true;
+      normAttr.needsUpdate = true;
+      geom.computeBoundingSphere();
+    },
+  };
+}
+
 export function createTackleRig(scene) {
   const group = new THREE.Group();
   scene.add(group);
@@ -92,9 +166,9 @@ export function createTackleRig(scene) {
     clearcoatRoughness: 0.12,
     envMapIntensity: 1.35,
   });
-  const baseRodMesh = new THREE.Mesh(new THREE.BufferGeometry(), rodMat);
-  baseRodMesh.castShadow = true;
-  group.add(baseRodMesh);
+  const rodTube = createPreallocatedTube(ROD_SEGMENTS, 7, rodMat);
+  rodTube.mesh.castShadow = true;
+  group.add(rodTube.mesh);
 
   // Contoured cork handle + detailed spinning reel
   const handleGroup = new THREE.Group();
@@ -116,7 +190,6 @@ export function createTackleRig(scene) {
   reelSeat.position.set(0, 0, -0.05);
   handleGroup.add(reelSeat);
 
-  // Reel foot stem + sculpted gear housing
   const reelFoot = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.075, 0.032), darkMetal);
   reelFoot.position.set(0, -0.045, -0.05);
   reelFoot.rotation.x = 0.2;
@@ -127,7 +200,6 @@ export function createTackleRig(scene) {
   reelBody.position.set(0, -0.095, -0.04);
   handleGroup.add(reelBody);
 
-  // Rotor + wound line spool + arched bail wire
   const rotor = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.052, 0.042, 16, 1, true), darkMetal);
   rotor.rotation.x = Math.PI / 2;
   rotor.position.set(0, -0.095, -0.115);
@@ -149,8 +221,7 @@ export function createTackleRig(scene) {
     new THREE.Vector3(0.045, -0.04, -0.16),
     new THREE.Vector3(0.048, -0.095, -0.115),
   ]);
-  const bailWire = new THREE.Mesh(new THREE.TubeGeometry(bailCurve, 14, 0.004, 6, false), brassMat);
-  handleGroup.add(bailWire);
+  handleGroup.add(new THREE.Mesh(new THREE.TubeGeometry(bailCurve, 14, 0.004, 6, false), brassMat));
 
   const crankPivot = new THREE.Group();
   crankPivot.position.set(0.044, -0.095, -0.04);
@@ -165,7 +236,6 @@ export function createTackleRig(scene) {
 
   group.add(handleGroup);
 
-  // Rod guide eyes + dark thread wraps along blank
   const guideItems = [];
   const ringGeo = new THREE.TorusGeometry(0.021, 0.0042, 7, 14);
   const wrapGeo = new THREE.CylinderGeometry(0.014, 0.014, 0.036, 10);
@@ -183,16 +253,41 @@ export function createTackleRig(scene) {
     guideItems.push(holder);
   }
 
-  // High-contrast braided 3D fishing line
+  // High-contrast pre-allocated 3D fishing line tube
   const LINE_PTS = 24;
   const lineCurvePts = Array.from({ length: LINE_PTS }, () => new THREE.Vector3());
   const lineCurve = new THREE.CatmullRomCurve3(lineCurvePts);
   const lineMat = new THREE.MeshBasicMaterial({ color: 0xe8f7ff });
-  const lineMesh = new THREE.Mesh(new THREE.BufferGeometry(), lineMat);
-  group.add(lineMesh);
+  const lineTube = createPreallocatedTube(22, 6, lineMat);
+  group.add(lineTube.mesh);
 
   const bobberGroup = createAerodynamicBobber(darkMetal);
   group.add(bobberGroup);
+
+  // Underwater fluorocarbon leader line + swivel + baited J-hook suspended below bobber during drift/nibble/bite
+  const leaderGroup = new THREE.Group();
+  const leaderMat = new THREE.MeshBasicMaterial({ color: 0xbfe6f2, transparent: true, opacity: 0.72 });
+  const leaderStrand = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.56, 6), leaderMat);
+  leaderStrand.position.y = -0.28;
+  leaderGroup.add(leaderStrand);
+
+  const swivel = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.036, 8), brassMat);
+  swivel.position.y = -0.56;
+  leaderGroup.add(swivel);
+
+  const leaderHookCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -0.58, 0),
+    new THREE.Vector3(0, -0.65, 0),
+    new THREE.Vector3(0.024, -0.68, 0),
+    new THREE.Vector3(0.044, -0.65, 0),
+    new THREE.Vector3(0.038, -0.615, 0),
+  ]);
+  const leaderHook = new THREE.Mesh(
+    new THREE.TubeGeometry(leaderHookCurve, 12, 0.0055, 6, false),
+    new THREE.MeshStandardMaterial({ color: 0xd0dce6, metalness: 0.92, roughness: 0.2 })
+  );
+  leaderGroup.add(leaderHook);
+  group.add(leaderGroup);
 
   const curveControlPts = [
     new THREE.Vector3(),
@@ -203,56 +298,16 @@ export function createTackleRig(scene) {
   ];
   const rodCurve = new THREE.CatmullRomCurve3(curveControlPts);
 
-  function rebuildTube(mesh, curve, tubularSegments, radiusStart, radiusEnd) {
-    const frames = curve.computeFrenetFrames(tubularSegments, false);
-    const radialSegs = 7;
-    const positions = [];
-    const normals = [];
-    const indices = [];
-
-    for (let i = 0; i <= tubularSegments; i++) {
-      const t = i / tubularSegments;
-      const p = curve.getPointAt(t);
-      const N = frames.normals[i];
-      const B = frames.binormals[i];
-      const r = radiusStart + (radiusEnd - radiusStart) * t;
-
-      for (let j = 0; j <= radialSegs; j++) {
-        const theta = (j / radialSegs) * Math.PI * 2;
-        const sin = Math.sin(theta);
-        const cos = -Math.cos(theta);
-        const nx = cos * N.x + sin * B.x;
-        const ny = cos * N.y + sin * B.y;
-        const nz = cos * N.z + sin * B.z;
-        normals.push(nx, ny, nz);
-        positions.push(p.x + r * nx, p.y + r * ny, p.z + r * nz);
-      }
-    }
-
-    for (let i = 0; i < tubularSegments; i++) {
-      for (let j = 0; j < radialSegs; j++) {
-        const a = i * (radialSegs + 1) + j;
-        const b = (i + 1) * (radialSegs + 1) + j;
-        const c = (i + 1) * (radialSegs + 1) + (j + 1);
-        const d = i * (radialSegs + 1) + (j + 1);
-        indices.push(a, b, d, b, c, d);
-      }
-    }
-
-    mesh.geometry.dispose();
-    const geom = new THREE.BufferGeometry();
-    geom.setIndex(indices);
-    geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    mesh.geometry = geom;
-  }
+  const tmpEndTarget = new THREE.Vector3();
+  const tmpHookWorld = new THREE.Vector3();
+  const tmpLook = new THREE.Vector3();
 
   return {
     getTipPosition() {
       return curveControlPts[4];
     },
 
-    update(dt, time, sim) {
+    update(dt, time, sim, fishSys = null) {
       const spot = sim.getSpot();
       const rodGear = sim.shop.equipped.rod;
       const lineGear = sim.shop.equipped.line;
@@ -263,7 +318,6 @@ export function createTackleRig(scene) {
       const origin = spot.rodOrigin;
       const aimOffset = sim.aimX * 0.45;
 
-      // Subtle natural hand-held breathing sway so the rod feels alive
       const breathPitch = Math.sin(time * 1.45) * 0.012;
       const breathYaw = Math.cos(time * 0.95) * 0.015;
       const breathY = Math.sin(time * 1.45 + 0.6) * 0.014;
@@ -279,10 +333,14 @@ export function createTackleRig(scene) {
       } else if (sim.state === STATES.CASTING) {
         pitch = 0.32;
         bend = 0.25 * (1 - sim.castProgress);
-      } else if (sim.state === STATES.FIGHTING) {
+      } else if (sim.state === STATES.HOOKSET) {
+        pitch = 0.92;
+        bend = 0.85;
+      } else if (sim.state === STATES.FIGHTING || sim.state === STATES.LANDING) {
         const tNorm = Math.min(1, sim.tension / 100);
-        pitch = 0.65 - tNorm * 0.24 + Math.sin(time * 8.5) * 0.015;
-        bend = 0.35 + tNorm * 1.12;
+        const pumpLift = sim.pumpingAction ? 0.24 : 0.0;
+        pitch = 0.64 - tNorm * 0.22 + pumpLift + Math.sin(time * 8.5) * 0.015;
+        bend = 0.35 + tNorm * 1.12 + (sim.pumpingAction ? 0.18 : 0);
         const pullX = THREE.MathUtils.clamp((sim.fishPos.x - origin[0]) * 0.055, -0.85, 0.85);
         sideBend = pullX * (0.45 + tNorm * 0.65);
         yaw = -pullX * 0.35;
@@ -315,15 +373,12 @@ export function createTackleRig(scene) {
         );
       }
 
-      rebuildTube(baseRodMesh, rodCurve, ROD_SEGMENTS, 0.022, 0.0055);
+      rodTube.update(rodCurve, 0.022, 0.0055);
 
       handleGroup.position.set(origin[0], origin[1] + breathY, origin[2]);
-      handleGroup.lookAt(
-        origin[0] + fwdX * 2,
-        origin[1] + breathY + fwdY * 2,
-        origin[2] + fwdZ * 2
-      );
-      if (sim.holdingAction && (sim.state === STATES.FIGHTING || sim.state === STATES.DRIFTING)) {
+      tmpLook.set(origin[0] + fwdX * 2, origin[1] + breathY + fwdY * 2, origin[2] + fwdZ * 2);
+      handleGroup.lookAt(tmpLook);
+      if (sim.holdingAction && (sim.state === STATES.FIGHTING || sim.state === STATES.DRIFTING || sim.state === STATES.LANDING)) {
         crankPivot.rotation.x += dt * 13.0;
       }
 
@@ -332,23 +387,35 @@ export function createTackleRig(scene) {
         const p = rodCurve.getPointAt(u);
         const tangent = rodCurve.getTangentAt(u);
         guideItems[i].position.copy(p);
-        guideItems[i].lookAt(p.clone().add(tangent));
+        tmpLook.copy(p).add(tangent);
+        guideItems[i].lookAt(tmpLook);
       }
+
+      const isHookedFight =
+        sim.state === STATES.HOOKSET ||
+        sim.state === STATES.FIGHTING ||
+        sim.state === STATES.LANDING;
 
       const showLineAndBobber =
         sim.state === STATES.CASTING ||
         sim.state === STATES.DRIFTING ||
         sim.state === STATES.NIBBLE ||
         sim.state === STATES.BITE ||
-        sim.state === STATES.FIGHTING;
+        isHookedFight;
 
-      lineMesh.visible = showLineAndBobber;
+      lineTube.mesh.visible = showLineAndBobber;
       bobberGroup.visible =
         sim.state === STATES.CASTING ||
         sim.state === STATES.DRIFTING ||
         sim.state === STATES.NIBBLE ||
         sim.state === STATES.BITE ||
         (sim.state === STATES.FIGHTING && sim.fishBehavior !== FISH_BEHAVIOR.BREACH);
+
+      const showLeader =
+        sim.state === STATES.DRIFTING ||
+        sim.state === STATES.NIBBLE ||
+        sim.state === STATES.BITE;
+      leaderGroup.visible = showLeader;
 
       if (showLineAndBobber) {
         const bx = sim.bobberPos.x;
@@ -362,41 +429,45 @@ export function createTackleRig(scene) {
           bobberGroup.rotation.z = -slope.dhx * 1.6 + Math.sin(time * 1.8) * 0.06;
           bobberGroup.rotation.x = slope.dhz * 1.6;
         } else if (sim.state === STATES.NIBBLE) {
-          by = waveY - 0.07 + Math.sin(sim.nibblePulse) * 0.06;
-          bobberGroup.rotation.z = Math.sin(sim.nibblePulse * 0.7) * 0.26;
+          by = waveY - 0.04 - (sim.nibbleDip || 0);
+          bobberGroup.rotation.z = Math.sin(time * 12) * 0.16;
         } else if (sim.state === STATES.BITE) {
           by = waveY - 0.16 + Math.sin(time * 18) * 0.04;
           bobberGroup.rotation.z = 0.38 + Math.sin(time * 15) * 0.16;
-        } else if (sim.state === STATES.FIGHTING) {
+        } else if (isHookedFight) {
           by = waveY - 0.05;
           bobberGroup.rotation.z = 0.45;
         }
         bobberGroup.position.set(bx, by, bz);
 
-        const tip = curveControlPts[4];
-        const endTarget =
-          sim.state === STATES.FIGHTING
-            ? new THREE.Vector3(
-                sim.fishPos.x - (sim.fishBehavior === FISH_BEHAVIOR.BREACH ? 0.56 * sim.breachCounterDir : 0),
-                sim.fishPos.y + (sim.fishBehavior === FISH_BEHAVIOR.BREACH ? 0.26 : 0.12),
-                sim.fishPos.z
-              )
-            : new THREE.Vector3(bx, by + 0.18, bz);
+        if (showLeader) {
+          leaderGroup.position.set(bx, by - 0.25, bz);
+          leaderGroup.rotation.z = Math.sin(time * 2.1) * 0.08 + bobberGroup.rotation.z * 0.35;
+          leaderGroup.rotation.x = Math.cos(time * 1.6) * 0.06;
+        }
 
-        const slack =
-          sim.state === STATES.FIGHTING
-            ? Math.max(0.02, (1 - sim.tension / 100) * 0.42)
-            : sim.state === STATES.CASTING
-            ? 0.45
-            : 0.75;
+        const tip = curveControlPts[4];
+        if (isHookedFight && fishSys && fishSys.getHookWorldPosition(tmpHookWorld)) {
+          tmpEndTarget.copy(tmpHookWorld);
+        } else if (isHookedFight) {
+          tmpEndTarget.set(sim.fishPos.x, sim.fishPos.y + 0.12, sim.fishPos.z);
+        } else {
+          tmpEndTarget.set(bx, by + 0.18, bz);
+        }
+
+        const slack = isHookedFight
+          ? Math.max(0.015, (1 - sim.tension / 100) * 0.38)
+          : sim.state === STATES.CASTING
+          ? 0.45
+          : 0.72;
 
         for (let i = 0; i < LINE_PTS; i++) {
           const t = i / (LINE_PTS - 1);
-          lineCurvePts[i].lerpVectors(tip, endTarget, t);
+          lineCurvePts[i].lerpVectors(tip, tmpEndTarget, t);
           lineCurvePts[i].y -= Math.sin(t * Math.PI) * slack;
         }
-        const lineRadius = sim.state === STATES.FIGHTING ? 0.0105 : 0.008;
-        rebuildTube(lineMesh, lineCurve, 22, lineRadius, lineRadius * 0.85);
+        const lineRadius = isHookedFight ? 0.0105 : 0.008;
+        lineTube.update(lineCurve, lineRadius, lineRadius * 0.85);
       }
     },
   };

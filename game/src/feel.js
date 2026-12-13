@@ -42,7 +42,10 @@ export function createCameraFeel(camera) {
         // Frame foreground catch showcase cleanly above the water
         desiredPos.set(basePos[0] * 0.35, 2.02, 4.95);
         desiredLook.set(basePos[0] * 0.35, 1.42, 0.6);
-      } else if (sim.state === STATES.FIGHTING && sim.activeFish) {
+      } else if (sim.state === STATES.LANDING && sim.activeFish) {
+        desiredPos.set(basePos[0] * 0.45, 2.15, 5.3);
+        desiredLook.set(sim.fishPos.x * 0.55, 0.85, Math.min(0.6, sim.fishPos.z * 0.65));
+      } else if ((sim.state === STATES.FIGHTING || sim.state === STATES.HOOKSET) && sim.activeFish) {
         const fx = sim.fishPos.x;
         const fz = sim.fishPos.z;
         const fy = Math.max(-0.1, sim.fishPos.y);

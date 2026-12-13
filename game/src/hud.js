@@ -29,6 +29,8 @@ export function createHud(sim, audio, onGearChanged) {
     tensionNum: document.getElementById('tension-num'),
     staminaFill: document.getElementById('stamina-fill'),
     staminaNum: document.getElementById('stamina-num'),
+    dragFill: document.getElementById('drag-fill'),
+    dragNum: document.getElementById('drag-num'),
     catchPlacard: document.getElementById('catch-placard'),
     catchTier: document.getElementById('catch-tier'),
     catchSpecies: document.getElementById('catch-species'),
@@ -250,11 +252,12 @@ export function createHud(sim, audio, onGearChanged) {
     update() {
       const st = sim.state;
 
+      const inFightUI = st === STATES.FIGHTING || st === STATES.HOOKSET || st === STATES.LANDING;
       el.idleHint.classList.toggle('hidden', st !== STATES.IDLE || modalOpen);
       el.castPanel.classList.toggle('hidden', st !== STATES.CHARGING);
       el.driftPanel.classList.toggle('hidden', st !== STATES.DRIFTING && st !== STATES.NIBBLE && st !== STATES.CASTING);
       el.biteBanner.classList.toggle('hidden', st !== STATES.BITE);
-      el.fightPanel.classList.toggle('hidden', st !== STATES.FIGHTING);
+      el.fightPanel.classList.toggle('hidden', !inFightUI);
       el.catchPlacard.classList.toggle('hidden', st !== STATES.LANDED || !sim.lastCatch);
 
       if (st === STATES.CHARGING) {
@@ -263,22 +266,34 @@ export function createHud(sim, audio, onGearChanged) {
         el.castDist.textContent = `${est.toFixed(1)} m`;
         el.castFill.style.width = `${Math.round(sim.chargePower * 100)}%`;
       } else if (st === STATES.CASTING || st === STATES.DRIFTING || st === STATES.NIBBLE) {
-        const label = st === STATES.NIBBLE ? 'NIBBLE! STAY READY' : st === STATES.CASTING ? 'CASTING' : 'DRIFTING';
+        const label = st === STATES.NIBBLE ? 'NIBBLE! WAIT FOR BITE' : st === STATES.CASTING ? 'CASTING' : 'DRIFTING';
         el.driftStatus.textContent = `${label} · ${sim.lineOut.toFixed(1)} m · DEPTH ${sim.waterDepth.toFixed(1)} m`;
-      } else if (st === STATES.FIGHTING && sim.activeFish) {
+      } else if (inFightUI && sim.activeFish) {
         const f = sim.activeFish;
         const stamPct = Math.round((f.stamina / f.maxStamina) * 100);
         const tensPct = Math.min(100, Math.round(sim.tension));
+        const dragPct = Math.round(sim.dragSetting * 100);
 
         el.tensionFill.style.width = `${tensPct}%`;
         el.tensionNum.textContent = `${tensPct}%`;
         el.staminaFill.style.width = `${stamPct}%`;
         el.staminaNum.textContent = `${stamPct}%`;
+        if (el.dragFill) el.dragFill.style.width = `${dragPct}%`;
+        if (el.dragNum) el.dragNum.textContent = `${dragPct}%`;
 
         el.fightStateTag.className = 'state-tag';
-        if (sim.fishBehavior === FISH_BEHAVIOR.REST) {
+        if (st === STATES.HOOKSET) {
+          el.fightStateTag.classList.add('breach');
+          el.fightStateTag.textContent = 'HOOKSET! SOLID STRIKE';
+        } else if (st === STATES.LANDING) {
           el.fightStateTag.classList.add('rest');
-          el.fightStateTag.textContent = 'REEL · HOLD CLICK / SPACE';
+          el.fightStateTag.textContent = 'HOISTING CATCH...';
+        } else if (sim.tension < 8 && sim.slackTimer > 0.6) {
+          el.fightStateTag.classList.add('surge');
+          el.fightStateTag.textContent = 'SLACK LINE — REEL NOW!';
+        } else if (sim.fishBehavior === FISH_BEHAVIOR.REST) {
+          el.fightStateTag.classList.add('rest');
+          el.fightStateTag.textContent = sim.pumpingAction ? 'PUMPING ROD · REEL DOWN!' : 'REEL [LMB] · PUMP [RMB/W]';
         } else if (sim.fishBehavior === FISH_BEHAVIOR.SURGE) {
           el.fightStateTag.classList.add('surge');
           el.fightStateTag.textContent = 'SURGE — EASE OFF!';
@@ -287,7 +302,7 @@ export function createHud(sim, audio, onGearChanged) {
           const dirTxt = sim.breachCounterDir < 0 ? 'STEER [A]' : 'STEER [D]';
           el.fightStateTag.textContent = `BREACH — ${dirTxt}!`;
         }
-        el.fightFishHint.textContent = `${f.species.name} · ${sim.lineOut.toFixed(1)} m out`;
+        el.fightFishHint.textContent = `${f.species.name} · ${sim.lineOut.toFixed(1)} m · Drag [Q/E]`;
       } else if (st === STATES.LANDED && sim.lastCatch) {
         const c = sim.lastCatch;
         el.catchTier.textContent = c.tier;

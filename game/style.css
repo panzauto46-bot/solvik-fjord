@@ -361,6 +361,10 @@ body {
   background: linear-gradient(90deg, #56b9d0, #9be4f2);
 }
 
+.drag-fill {
+  background: linear-gradient(90deg, #8aa0b2, #f0be67);
+}
+
 .bite-banner {
   position: absolute;
   bottom: 84px;

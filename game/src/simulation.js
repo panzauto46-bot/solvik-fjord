@@ -10,7 +10,9 @@ export const STATES = {
   DRIFTING: 'DRIFTING',
   NIBBLE: 'NIBBLE',
   BITE: 'BITE',
+  HOOKSET: 'HOOKSET',
   FIGHTING: 'FIGHTING',
+  LANDING: 'LANDING',
   LANDED: 'LANDED',
   ESCAPED: 'ESCAPED',
 };
@@ -28,6 +30,7 @@ export class FishingSimulation {
     this.spotIndex = 0;
     this.moodIndex = 2; // Golden Dusk default
     this.state = STATES.IDLE;
+    this.simTime = 0;
 
     this.aimX = 0; // -1..1 across water width
     this.chargePower = 0;
@@ -42,22 +45,42 @@ export class FishingSimulation {
 
     this.driftTimer = 0;
     this.nextNibbleIn = 2.0;
-    this.nibblePulse = 0;
+    this.nibbleDuration = 1.5;
+    this.nibbleElapsed = 0;
+    this.nibbleTapCount = 3;
+    this.nibbleDip = 0;
+    this.lastTapIndex = -1;
+    this.biteDuration = 2.0;
     this.biteTimer = 0;
+    this.hooksetTimer = 0;
+    this.hooksetQuality = 1.0;
 
     this.activeFish = null;
     this.fishPos = { x: 0, y: -0.4, z: -16 };
+    this.fishVel = { x: -1, y: 0, z: 0 };
     this.fishBehavior = FISH_BEHAVIOR.REST;
     this.behaviorTimer = 1.6;
     this.breachCounterDir = 0; // -1 left, +1 right
     this.breachArc = 0;
+
     this.tension = 0; // 0..100
+    this.dragSetting = 0.55; // 0.20..0.90
+    this.slackTimer = 0;
     this.lineOut = 16;
+    this.dragSlipCooldown = 0;
+
+    this.landingTimer = 0;
+    this.landingDuration = 0.85;
+    this.landingStartPos = { x: 0, y: -0.1, z: -3 };
 
     this.holdingAction = false;
+    this.pumpingAction = false;
+    this.prevPumping = false;
+    this.pumpBoostTimer = 0;
     this.steerInput = 0; // -1 left (A), +1 right (D)
     this.mouseDeltaX = 0;
 
+    this.obstacles = [];
     this.lastCatch = null;
     this.escapeReason = '';
     this.listeners = [];
@@ -69,6 +92,10 @@ export class FishingSimulation {
 
   emit(type, payload = {}) {
     for (const fn of this.listeners) fn(type, payload);
+  }
+
+  setObstacles(list) {
+    this.obstacles = Array.isArray(list) ? list : [];
   }
 
   getSpot() {
@@ -109,12 +136,34 @@ export class FishingSimulation {
     }
   }
 
+  adjustDrag(delta) {
+    const next = Math.round(Math.max(0.2, Math.min(0.9, this.dragSetting + delta)) * 100) / 100;
+    if (next !== this.dragSetting) {
+      this.dragSetting = next;
+      this.emit('drag_change', { drag: this.dragSetting });
+    }
+    return this.dragSetting;
+  }
+
+  setPumping(active) {
+    this.pumpingAction = Boolean(active);
+  }
+
+  releaseAllInputs() {
+    this.holdingAction = false;
+    this.pumpingAction = false;
+    this.steerInput = 0;
+    this.mouseDeltaX = 0;
+  }
+
   cancelToIdle() {
     this.state = STATES.IDLE;
     this.activeFish = null;
     this.tension = 0;
+    this.slackTimer = 0;
     this.chargePower = 0;
     this.holdingAction = false;
+    this.pumpingAction = false;
     this.breachArc = 0;
   }
 
@@ -134,12 +183,15 @@ export class FishingSimulation {
     } else if (this.state === STATES.BITE) {
       this.attemptHookset();
     } else if (this.state === STATES.NIBBLE) {
-      // Early tug pulls lure slightly
-      this.driftTimer += 0.3;
-    } else if (this.state === STATES.DRIFTING) {
-      // Manual reel-in if no fish yet
-      this.lineOut = Math.max(0, this.lineOut - 1.2);
-      if (this.lineOut <= 2.5) this.cancelToIdle();
+      // Struck too early before fish committed -> spook fish & return to drifting
+      const bx = this.bobberPos.x;
+      const bz = this.bobberPos.z;
+      this.state = STATES.DRIFTING;
+      this.driftTimer = 0;
+      this.nibbleDip = 0;
+      this.nextNibbleIn = range(this.rng, 2.2, 3.8) / this.shop.equipped.lure.biteSpeed;
+      this.activeFish = this.spawnFishInstance();
+      this.emit('spook', { x: bx, z: bz });
     }
   }
 
@@ -194,7 +246,7 @@ export class FishingSimulation {
     const lure = this.shop.equipped.lure;
     const roll = Math.pow(this.rng(), Math.max(0.55, 1.08 - (lure.trophyWeight - 1) * 0.25));
     const weightKg = Math.round((sp.weightRange[0] + (sp.weightRange[1] - sp.weightRange[0]) * roll) * 100) / 100;
-    const sizeScale = 0.8 + (weightKg - sp.weightRange[0]) / Math.max(0.5, sp.weightRange[1] - sp.weightRange[0]) * 0.65;
+    const sizeScale = 0.8 + ((weightKg - sp.weightRange[0]) / Math.max(0.5, sp.weightRange[1] - sp.weightRange[0])) * 0.65;
 
     return {
       species: sp,
@@ -209,21 +261,41 @@ export class FishingSimulation {
   attemptHookset() {
     if (this.state !== STATES.BITE) return;
     if (!this.activeFish) this.activeFish = this.spawnFishInstance();
-    this.state = STATES.FIGHTING;
+    this.hooksetQuality = Math.max(0.5, Math.min(1.0, this.biteTimer / Math.max(0.5, this.biteDuration) + 0.25));
+    this.activeFish.stamina = Math.max(10, this.activeFish.stamina * (1.0 - (this.hooksetQuality - 0.5) * 0.14));
+
+    this.state = STATES.HOOKSET;
+    this.hooksetTimer = 0.35;
     this.fishBehavior = FISH_BEHAVIOR.REST;
-    this.behaviorTimer = range(this.rng, 1.5, 2.5);
-    this.tension = 36;
+    this.behaviorTimer = range(this.rng, 1.4, 2.3);
+    this.tension = 44;
+    this.slackTimer = 0;
     this.breachArc = 0;
     this.fishPos = { x: this.bobberPos.x, y: -0.35, z: this.bobberPos.z };
+    this.fishVel = { x: (this.rng() < 0.5 ? -1 : 1) * 1.6, y: -0.3, z: -1.4 };
+
     this.emit('hookset', {
       fish: this.activeFish,
       x: this.bobberPos.x,
       z: this.bobberPos.z,
+      quality: this.hooksetQuality,
     });
+  }
+
+  enterNibble() {
+    this.state = STATES.NIBBLE;
+    this.nibbleElapsed = 0;
+    this.nibbleDuration = range(this.rng, 1.15, 2.0);
+    this.nibbleTapCount = Math.floor(range(this.rng, 2, 4.9));
+    this.nibbleDip = 0;
+    this.lastTapIndex = -1;
+    this.biteDuration = range(this.rng, PHYSICS.biteWindowMin, PHYSICS.biteWindowMax);
+    this.emit('nibble', { x: this.bobberPos.x, z: this.bobberPos.z });
   }
 
   step(dt) {
     const clampedDt = Math.min(0.05, Math.max(0.001, dt));
+    this.simTime += clampedDt;
 
     if (this.state === STATES.CHARGING) {
       this.chargePower += this.chargeDir * clampedDt * 1.15;
@@ -252,7 +324,7 @@ export class FishingSimulation {
         this.state = STATES.DRIFTING;
         this.driftTimer = 0;
         const speedMult = this.shop.equipped.lure.biteSpeed;
-        this.nextNibbleIn = range(this.rng, 1.8, 3.6) / speedMult;
+        this.nextNibbleIn = range(this.rng, 1.8, 3.5) / speedMult;
         this.activeFish = this.spawnFishInstance();
         this.emit('splash', { x: this.bobberPos.x, z: this.bobberPos.z, strength: 0.75 });
       }
@@ -262,32 +334,42 @@ export class FishingSimulation {
     if (this.state === STATES.DRIFTING) {
       this.driftTimer += clampedDt;
       if (this.holdingAction) {
-        this.lineOut = Math.max(2.5, this.lineOut - clampedDt * 4.5);
+        this.lineOut = Math.max(2.4, this.lineOut - clampedDt * 4.8);
         const dirX = this.castStart.x - this.bobberPos.x;
         const dirZ = this.castStart.z - this.bobberPos.z;
         const len = Math.hypot(dirX, dirZ) || 1;
-        this.bobberPos.x += (dirX / len) * clampedDt * 2.5;
-        this.bobberPos.z += (dirZ / len) * clampedDt * 2.5;
-        if (this.lineOut <= 3.0) {
+        const stepDist = Math.min(len, clampedDt * 4.4);
+        this.bobberPos.x += (dirX / len) * stepDist;
+        this.bobberPos.z += (dirZ / len) * stepDist;
+        if (this.lineOut <= 2.8) {
           this.cancelToIdle();
           return;
         }
       }
       if (this.driftTimer >= this.nextNibbleIn) {
-        this.state = STATES.NIBBLE;
-        this.nibblePulse = 0;
-        this.driftTimer = 0;
-        this.emit('nibble', { x: this.bobberPos.x, z: this.bobberPos.z });
+        this.enterNibble();
       }
       return;
     }
 
     if (this.state === STATES.NIBBLE) {
-      this.driftTimer += clampedDt;
-      this.nibblePulse += clampedDt * 9.0;
-      if (this.driftTimer >= range(this.rng, 1.1, 1.9)) {
+      this.nibbleElapsed += clampedDt;
+      const p = Math.min(1, this.nibbleElapsed / this.nibbleDuration);
+      const tapFloat = p * this.nibbleTapCount;
+      const tapIdx = Math.floor(tapFloat);
+      const tapFrac = tapFloat - tapIdx;
+
+      // Rhythmic bobber dips on each tap
+      this.nibbleDip = Math.sin(Math.min(1, tapFrac * 1.45) * Math.PI) * 0.095;
+      if (tapIdx > this.lastTapIndex && tapIdx < this.nibbleTapCount) {
+        this.lastTapIndex = tapIdx;
+        this.emit('nibble', { x: this.bobberPos.x, z: this.bobberPos.z });
+      }
+
+      if (this.nibbleElapsed >= this.nibbleDuration) {
         this.state = STATES.BITE;
-        this.biteTimer = range(this.rng, PHYSICS.biteWindowMin, PHYSICS.biteWindowMax);
+        this.biteTimer = this.biteDuration;
+        this.nibbleDip = 0;
         this.emit('bite', { x: this.bobberPos.x, z: this.bobberPos.z, fish: this.activeFish });
       }
       return;
@@ -298,15 +380,33 @@ export class FishingSimulation {
       if (this.biteTimer <= 0) {
         this.state = STATES.DRIFTING;
         this.driftTimer = 0;
-        this.nextNibbleIn = range(this.rng, 1.5, 3.0);
+        this.nextNibbleIn = range(this.rng, 1.6, 3.0) / this.shop.equipped.lure.biteSpeed;
         this.activeFish = this.spawnFishInstance();
         this.emit('bite_missed', { x: this.bobberPos.x, z: this.bobberPos.z });
       }
       return;
     }
 
+    if (this.state === STATES.HOOKSET) {
+      this.hooksetTimer -= clampedDt;
+      this.fishPos.x += this.fishVel.x * clampedDt * 0.5;
+      this.fishPos.z += this.fishVel.z * clampedDt * 0.5;
+      this.fishPos.y = Math.max(-0.55, this.fishPos.y + this.fishVel.y * clampedDt * 0.4);
+      this.bobberPos.x = this.fishPos.x;
+      this.bobberPos.z = this.fishPos.z;
+      if (this.hooksetTimer <= 0) {
+        this.state = STATES.FIGHTING;
+      }
+      return;
+    }
+
     if (this.state === STATES.FIGHTING && this.activeFish) {
       this.stepFighting(clampedDt);
+      return;
+    }
+
+    if (this.state === STATES.LANDING && this.activeFish) {
+      this.stepLanding(clampedDt);
     }
   }
 
@@ -321,7 +421,7 @@ export class FishingSimulation {
     if (this.behaviorTimer <= 0) {
       const roll = this.rng();
       if (this.fishBehavior === FISH_BEHAVIOR.REST) {
-        if (roll < sp.breachChance && this.lineOut > 5.5) {
+        if (roll < sp.breachChance && this.lineOut > 5.2) {
           this.fishBehavior = FISH_BEHAVIOR.BREACH;
           this.behaviorTimer = 1.45;
           this.breachCounterDir = this.rng() < 0.5 ? -1 : 1;
@@ -329,7 +429,7 @@ export class FishingSimulation {
           this.emit('breach', { x: this.fishPos.x, z: this.fishPos.z, dir: this.breachCounterDir });
         } else if (roll < sp.breachChance + sp.surgeChance) {
           this.fishBehavior = FISH_BEHAVIOR.SURGE;
-          this.behaviorTimer = range(this.rng, 1.3, 2.2);
+          this.behaviorTimer = range(this.rng, 1.35, 2.25);
           this.emit('surge', { x: this.fishPos.x, z: this.fishPos.z });
         } else {
           this.behaviorTimer = range(this.rng, 1.3, 2.1);
@@ -337,37 +437,81 @@ export class FishingSimulation {
       } else {
         this.fishBehavior = FISH_BEHAVIOR.REST;
         this.breachArc = 0;
-        this.behaviorTimer = range(this.rng, 1.5, 2.4);
+        this.behaviorTimer = range(this.rng, 1.45, 2.35);
       }
     }
 
-    const combinedSteer = Math.max(-1, Math.min(1, this.steerInput + Math.sign(this.mouseDeltaX) * (Math.abs(this.mouseDeltaX) > 2 ? 1 : 0)));
+    const combinedSteer = Math.max(
+      -1,
+      Math.min(1, this.steerInput + Math.sign(this.mouseDeltaX) * (Math.abs(this.mouseDeltaX) > 2 ? 1 : 0))
+    );
     this.mouseDeltaX *= 0.5;
 
-    // Tension & stamina mechanics
+    // Pump rod state transitions: releasing pump gives brief pump-recovery window for efficient reeling
+    if (this.prevPumping && !this.pumpingAction) {
+      this.pumpBoostTimer = 0.75;
+    }
+    this.prevPumping = this.pumpingAction;
+    if (this.pumpBoostTimer > 0) this.pumpBoostTimer = Math.max(0, this.pumpBoostTimer - dt);
+
     const lineCeiling = line.tensionScale;
+    const behaviorPullMult =
+      this.fishBehavior === FISH_BEHAVIOR.SURGE
+        ? 1.42
+        : this.fishBehavior === FISH_BEHAVIOR.BREACH
+        ? 1.18
+        : 0.48;
+    const fishPullForce = sp.power * (0.78 + fish.sizeScale * 0.3) * behaviorPullMult;
+    const dragThreshold = this.dragSetting * 88 * lineCeiling;
+    const clutchSlipping = fishPullForce > dragThreshold;
+
     let tensionDelta = 0;
     let reelSpeed = 0;
 
     if (this.fishBehavior === FISH_BEHAVIOR.REST) {
       if (this.holdingAction) {
-        tensionDelta += (16 + sp.power * 0.22) / lineCeiling;
-        const fatigueBonus = 1 + (1 - fish.stamina / fish.maxStamina) * 0.65;
-        reelSpeed = 3.6 * rod.reelPower * fatigueBonus;
+        const pumpMult = this.pumpBoostTimer > 0 ? 1.42 : 1.0;
+        const eqTension = Math.min(78, 36 + this.dragSetting * 38 + (this.pumpingAction ? 8 : 0));
+        if (this.tension < eqTension) {
+          tensionDelta += ((16 + sp.power * 0.22) * (0.75 + this.dragSetting * 0.55)) / lineCeiling;
+        } else {
+          tensionDelta += (eqTension - this.tension) * 1.8;
+        }
+        const fatigueBonus = 1 + (1 - fish.stamina / fish.maxStamina) * 0.68;
+        reelSpeed = 3.6 * rod.reelPower * fatigueBonus * pumpMult;
         fish.stamina = Math.max(0, fish.stamina - dt * 15 * rod.reelPower);
       } else {
         tensionDelta -= PHYSICS.tensionDecayRate * rod.tensionRelief;
       }
+
+      if (this.pumpingAction) {
+        if (!this.holdingAction) {
+          const pumpTarget = Math.min(72, 34 + this.dragSetting * 34);
+          tensionDelta += (pumpTarget - this.tension) * 1.6;
+        }
+        fish.stamina = Math.max(0, fish.stamina - dt * 11 * rod.reelPower);
+      }
     } else if (this.fishBehavior === FISH_BEHAVIOR.SURGE) {
-      if (this.holdingAction) {
-        // Mashing during surge spikes tension sharply
-        tensionDelta += (PHYSICS.tensionSurgePenalty + sp.power * 0.5) / lineCeiling;
-        reelSpeed = 0.5;
+      if (this.holdingAction || this.pumpingAction) {
+        // Fighting directly into a surge with high drag spikes tension toward snap
+        const dragRisk = 0.65 + this.dragSetting * 0.85;
+        tensionDelta += ((PHYSICS.tensionSurgePenalty + sp.power * 0.45) * dragRisk) / lineCeiling;
+        reelSpeed = clutchSlipping ? -1.4 : 0.35;
+      } else if (clutchSlipping) {
+        // Reel clutch slips smoothly, paying out line while keeping tension near drag ceiling
+        const targetT = Math.min(86, this.dragSetting * 92);
+        tensionDelta += (targetT - this.tension) * 2.5;
+        reelSpeed = -Math.min(4.8, (fishPullForce - dragThreshold) * 0.085 + 1.1);
+        fish.stamina = Math.max(0, fish.stamina - dt * 12);
+        this.dragSlipCooldown -= dt;
+        if (this.dragSlipCooldown <= 0) {
+          this.dragSlipCooldown = 0.14;
+          this.emit('drag_slip', { tension: this.tension });
+        }
       } else {
-        // Easing off drains tension and tires the surging fish
-        tensionDelta -= 22 * rod.tensionRelief;
-        reelSpeed = -1.6;
-        fish.stamina = Math.max(0, fish.stamina - dt * 11);
+        tensionDelta -= 20 * rod.tensionRelief;
+        reelSpeed = -1.2;
+        fish.stamina = Math.max(0, fish.stamina - dt * 10);
       }
     } else if (this.fishBehavior === FISH_BEHAVIOR.BREACH) {
       this.breachArc = Math.min(1, this.breachArc + dt / 1.45);
@@ -375,29 +519,39 @@ export class FishingSimulation {
       if (countering) {
         fish.stamina = Math.max(0, fish.stamina - dt * 28);
         tensionDelta -= 12 * rod.tensionRelief;
-        reelSpeed = 1.8 * rod.reelPower;
+        reelSpeed = 1.9 * rod.reelPower;
       } else if (this.holdingAction) {
-        tensionDelta += 34 / lineCeiling;
+        tensionDelta += (30 * (0.75 + this.dragSetting * 0.5)) / lineCeiling;
       } else {
-        tensionDelta += 8 / lineCeiling;
+        tensionDelta += 7 / lineCeiling;
       }
     }
 
     this.tension = Math.max(0, Math.min(105, this.tension + tensionDelta * dt));
     if (this.tension >= PHYSICS.tensionSnapThreshold) {
       this.state = STATES.ESCAPED;
-      this.escapeReason = 'Line snapped under surge tension!';
-      this.holdingAction = false;
+      this.escapeReason = 'Line snapped under heavy drag tension!';
+      this.releaseAllInputs();
       this.emit('snap', { fish, x: this.fishPos.x, z: this.fishPos.z });
       return;
     }
 
-    // Move fish along vector toward rod origin
-    this.lineOut = Math.max(1.4, Math.min(44, this.lineOut - reelSpeed * dt));
-    const lateralDrift =
-      this.fishBehavior === FISH_BEHAVIOR.BREACH
-        ? this.breachCounterDir * 3.2
-        : Math.sin(performance.now() * 0.0028) * (this.fishBehavior === FISH_BEHAVIOR.SURGE ? 3.6 : 1.4);
+    // Slack-line hook throw check
+    if (this.tension < 8) {
+      this.slackTimer += dt;
+      if (this.slackTimer >= 2.6) {
+        this.state = STATES.ESCAPED;
+        this.escapeReason = 'Slack line — fish threw the hook!';
+        this.releaseAllInputs();
+        this.emit('escaped', { reason: this.escapeReason, x: this.fishPos.x, z: this.fishPos.z });
+        return;
+      }
+    } else {
+      this.slackTimer = Math.max(0, this.slackTimer - dt * 1.8);
+    }
+
+    // Update 3D fish velocity & position with open-water obstacle avoidance
+    this.lineOut = Math.max(1.5, Math.min(46, this.lineOut - reelSpeed * dt));
 
     const originX = spot.rodOrigin[0];
     const originZ = spot.rodOrigin[2] - 1.5;
@@ -407,24 +561,100 @@ export class FishingSimulation {
     const nx = dx / curLen;
     const nz = dz / curLen;
 
-    const targetX = originX + nx * this.lineOut + lateralDrift * dt;
-    const targetZ = Math.min(originZ - 1.2, originZ + nz * this.lineOut);
-    this.fishPos.x += (targetX - this.fishPos.x) * Math.min(1, dt * 6);
-    this.fishPos.z += (targetZ - this.fishPos.z) * Math.min(1, dt * 6);
+    const lateralSpeed =
+      this.fishBehavior === FISH_BEHAVIOR.BREACH
+        ? this.breachCounterDir * 3.1
+        : Math.sin(this.simTime * 2.7) * (this.fishBehavior === FISH_BEHAVIOR.SURGE ? 3.8 : 1.55);
 
-    if (this.fishBehavior === FISH_BEHAVIOR.BREACH) {
-      this.fishPos.y = Math.sin(this.breachArc * Math.PI) * 1.95 - 0.15;
-    } else if (this.fishBehavior === FISH_BEHAVIOR.SURGE) {
-      this.fishPos.y = -0.18 + Math.sin(performance.now() * 0.015) * 0.14;
-    } else {
-      this.fishPos.y = -0.35 + Math.sin(performance.now() * 0.006) * 0.08;
+    let desiredX = originX + nx * this.lineOut + lateralSpeed * dt;
+    let desiredZ = Math.min(originZ - 1.35, originZ + nz * this.lineOut);
+
+    // Keep fish safely inside open fjord water, avoiding pier pilings & rock obstacles
+    desiredX = Math.max(-13.5, Math.min(13.5, desiredX));
+    for (let i = 0; i < this.obstacles.length; i++) {
+      const obs = this.obstacles[i];
+      const odx = desiredX - obs.x;
+      const odz = desiredZ - obs.z;
+      const od = Math.hypot(odx, odz) || 0.01;
+      const minClear = obs.r + 1.25;
+      if (od < minClear) {
+        const push = (minClear - od) * 1.15;
+        desiredX += (odx / od) * push;
+        desiredZ += (odz / od) * push;
+      }
     }
+    desiredZ = Math.min(originZ - 1.35, desiredZ);
+
+    let desiredY;
+    if (this.fishBehavior === FISH_BEHAVIOR.BREACH) {
+      desiredY = Math.sin(this.breachArc * Math.PI) * 1.85 - 0.1;
+    } else if (this.fishBehavior === FISH_BEHAVIOR.SURGE) {
+      desiredY = -0.24 + Math.sin(this.simTime * 9.5) * 0.14;
+    } else {
+      desiredY = -0.38 + Math.sin(this.simTime * 3.8) * 0.08;
+    }
+    if (this.pumpingAction && this.fishBehavior !== FISH_BEHAVIOR.BREACH) {
+      desiredY += 0.24;
+    }
+
+    const prevX = this.fishPos.x;
+    const prevY = this.fishPos.y;
+    const prevZ = this.fishPos.z;
+    const followRate = Math.min(1, dt * 6.5);
+    this.fishPos.x += (desiredX - this.fishPos.x) * followRate;
+    this.fishPos.y += (desiredY - this.fishPos.y) * followRate;
+    this.fishPos.z += (desiredZ - this.fishPos.z) * followRate;
+
+    const vx = (this.fishPos.x - prevX) / dt;
+    const vy = (this.fishPos.y - prevY) / dt;
+    const vz = (this.fishPos.z - prevZ) / dt;
+    this.fishVel.x += (vx - this.fishVel.x) * Math.min(1, dt * 8);
+    this.fishVel.y += (vy - this.fishVel.y) * Math.min(1, dt * 8);
+    this.fishVel.z += (vz - this.fishVel.z) * Math.min(1, dt * 8);
 
     this.bobberPos.x = this.fishPos.x;
     this.bobberPos.z = this.fishPos.z;
     this.bobberPos.y = Math.max(-0.2, this.fishPos.y * 0.35);
 
-    if (this.lineOut <= 2.3 || (fish.stamina <= 0 && this.lineOut <= 4.5)) {
+    if (this.lineOut <= 2.3 || (fish.stamina <= 0 && this.lineOut <= 4.6)) {
+      this.state = STATES.LANDING;
+      this.landingTimer = 0;
+      this.landingStartPos = { ...this.fishPos };
+      this.breachArc = 0;
+      this.holdingAction = false;
+      this.pumpingAction = false;
+      this.emit('landing_start', { fish, x: this.fishPos.x, z: this.fishPos.z });
+    }
+  }
+
+  stepLanding(dt) {
+    const spot = this.getSpot();
+    const fish = this.activeFish;
+    const sp = fish.species;
+
+    this.landingTimer += dt;
+    const t = Math.min(1, this.landingTimer / this.landingDuration);
+    const ease = 1 - Math.pow(1 - t, 3);
+
+    const hoistX = spot.cameraPos[0] * 0.35;
+    const hoistY = 1.55;
+    const hoistZ = 1.45;
+
+    const prevX = this.fishPos.x;
+    const prevY = this.fishPos.y;
+    const prevZ = this.fishPos.z;
+
+    this.fishPos.x = this.landingStartPos.x + (hoistX - this.landingStartPos.x) * ease;
+    this.fishPos.z = this.landingStartPos.z + (hoistZ - this.landingStartPos.z) * ease;
+    this.fishPos.y = this.landingStartPos.y + (hoistY - this.landingStartPos.y) * ease + Math.sin(t * Math.PI) * 0.35;
+
+    this.fishVel.x = (this.fishPos.x - prevX) / dt;
+    this.fishVel.y = (this.fishPos.y - prevY) / dt;
+    this.fishVel.z = (this.fishPos.z - prevZ) / dt;
+    this.lineOut = Math.max(0.8, (1 - ease) * 3.0 + 0.8);
+    this.tension = Math.max(24, this.tension * (1 - dt * 2.0));
+
+    if (t >= 1) {
       const catchRecord = {
         speciesId: sp.id,
         name: sp.name,
@@ -439,8 +669,7 @@ export class FishingSimulation {
       this.shop.recordCatch(catchRecord);
       this.lastCatch = catchRecord;
       this.state = STATES.LANDED;
-      this.holdingAction = false;
-      this.breachArc = 0;
+      this.tension = 0;
       this.emit('catch', catchRecord);
     }
   }
