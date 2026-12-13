@@ -86,9 +86,11 @@ export function createTackleRig(scene) {
   const ROD_SEGMENTS = 20;
   const rodMat = new THREE.MeshPhysicalMaterial({
     color: 0x7a5234,
-    roughness: 0.36,
-    metalness: 0.22,
-    clearcoat: 0.5,
+    roughness: 0.28,
+    metalness: 0.28,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.12,
+    envMapIntensity: 1.35,
   });
   const baseRodMesh = new THREE.Mesh(new THREE.BufferGeometry(), rodMat);
   baseRodMesh.castShadow = true;
@@ -96,9 +98,9 @@ export function createTackleRig(scene) {
 
   // Contoured cork handle + detailed spinning reel
   const handleGroup = new THREE.Group();
-  const corkMat = new THREE.MeshStandardMaterial({ color: 0xb98c5c, roughness: 0.88 });
-  const brassMat = new THREE.MeshStandardMaterial({ color: 0xc5a059, metalness: 0.88, roughness: 0.22 });
-  const darkMetal = new THREE.MeshStandardMaterial({ color: 0x202731, metalness: 0.82, roughness: 0.3 });
+  const corkMat = new THREE.MeshStandardMaterial({ color: 0xb98c5c, roughness: 0.86 });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xc5a059, metalness: 0.9, roughness: 0.18, envMapIntensity: 1.45 });
+  const darkMetal = new THREE.MeshStandardMaterial({ color: 0x202731, metalness: 0.85, roughness: 0.24, envMapIntensity: 1.3 });
   const spoolLineMat = new THREE.MeshStandardMaterial({ color: 0x99cfe0, roughness: 0.35, metalness: 0.2 });
 
   const cork = new THREE.Mesh(createCorkGripGeometry(), corkMat);

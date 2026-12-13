@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { MOODS } from './config.js';
 import { sampleWaveHeight, sampleWaveSlope } from './water-shader.js';
 
 function hash2(x, y) {
@@ -21,7 +20,7 @@ function noise2D(x, y) {
   return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
 }
 
-function ridgedFbm(x, y, octaves = 5) {
+function ridgedFbm(x, y, octaves = 4) {
   let sum = 0;
   let amp = 0.5;
   let freq = 1.0;
@@ -95,185 +94,8 @@ function mergeGeometries(geos) {
   return merged;
 }
 
-function createWoodTextures() {
-  const albedo = document.createElement('canvas');
-  albedo.width = 512;
-  albedo.height = 512;
-  const ctx = albedo.getContext('2d');
-
-  const bump = document.createElement('canvas');
-  bump.width = 512;
-  bump.height = 512;
-  const bCtx = bump.getContext('2d');
-
-  ctx.fillStyle = '#624b39';
-  ctx.fillRect(0, 0, 512, 512);
-  bCtx.fillStyle = '#808080';
-  bCtx.fillRect(0, 0, 512, 512);
-
-  for (let i = 0; i < 180; i++) {
-    const y = (i * 2.9) % 512;
-    const tone = i % 3 === 0 ? 'rgba(34, 22, 14, 0.34)' : i % 3 === 1 ? 'rgba(146, 114, 86, 0.22)' : 'rgba(72, 54, 41, 0.28)';
-    ctx.strokeStyle = tone;
-    ctx.lineWidth = 1 + (i % 3);
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.bezierCurveTo(160, y + Math.sin(i) * 4, 350, y - Math.cos(i) * 4, 512, y);
-    ctx.stroke();
-
-    bCtx.strokeStyle = i % 2 === 0 ? 'rgba(40,40,40,0.45)' : 'rgba(210,210,210,0.28)';
-    bCtx.lineWidth = 1.5;
-    bCtx.beginPath();
-    bCtx.moveTo(0, y);
-    bCtx.bezierCurveTo(160, y + Math.sin(i) * 4, 350, y - Math.cos(i) * 4, 512, y);
-    bCtx.stroke();
-  }
-
-  // Subtle knots & weathering streaks
-  for (let k = 0; k < 6; k++) {
-    const kx = 60 + k * 78;
-    const ky = 70 + ((k * 137) % 360);
-    ctx.fillStyle = 'rgba(32, 20, 12, 0.32)';
-    ctx.beginPath();
-    ctx.ellipse(kx, ky, 14, 5, 0.1, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  const map = new THREE.CanvasTexture(albedo);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.wrapS = THREE.RepeatWrapping;
-  map.wrapT = THREE.RepeatWrapping;
-
-  const bumpMap = new THREE.CanvasTexture(bump);
-  bumpMap.wrapS = THREE.RepeatWrapping;
-  bumpMap.wrapT = THREE.RepeatWrapping;
-
-  return { map, bumpMap };
-}
-
-function createGlowSpriteTexture() {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
-  const ctx = c.getContext('2d');
-  const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
-  g.addColorStop(0.0, 'rgba(255, 224, 150, 0.95)');
-  g.addColorStop(0.3, 'rgba(255, 178, 84, 0.48)');
-  g.addColorStop(1.0, 'rgba(255, 140, 40, 0.0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 128, 128);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createSkyDome() {
-  const geo = new THREE.SphereGeometry(200, 48, 32);
-  const uniforms = {
-    uTime: { value: 0 },
-    uSkyZenith: { value: new THREE.Color(0x1f2f54) },
-    uSkyHorizon: { value: new THREE.Color(0xeb8d5a) },
-    uSunGlow: { value: new THREE.Color(0xffd089) },
-    uSunDir: { value: new THREE.Vector3(0.4, 0.25, -0.88).normalize() },
-    uAuroraStrength: { value: 0.0 },
-  };
-
-  const vertexShader = /* glsl */ `
-    varying vec3 vDir;
-    void main() {
-      vDir = normalize(position);
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `;
-
-  const fragmentShader = /* glsl */ `
-    uniform float uTime;
-    uniform vec3 uSkyZenith;
-    uniform vec3 uSkyHorizon;
-    uniform vec3 uSunGlow;
-    uniform vec3 uSunDir;
-    uniform float uAuroraStrength;
-
-    varying vec3 vDir;
-
-    float hash(vec2 p) {
-      p = fract(p * vec2(234.34, 435.345));
-      p += dot(p, p + 34.23);
-      return fract(p.x * p.y);
-    }
-
-    float fbm(vec2 p) {
-      float v = 0.0;
-      float a = 0.5;
-      for (int i = 0; i < 4; i++) {
-        vec2 i0 = floor(p);
-        vec2 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        float n = mix(
-          mix(hash(i0), hash(i0 + vec2(1.0, 0.0)), f.x),
-          mix(hash(i0 + vec2(0.0, 1.0)), hash(i0 + vec2(1.0, 1.0)), f.x),
-          f.y
-        );
-        v += a * n;
-        p = p * 2.05 + vec2(1.7, 9.2);
-        a *= 0.5;
-      }
-      return v;
-    }
-
-    void main() {
-      vec3 dir = normalize(vDir);
-      float h = clamp(dir.y, 0.0, 1.0);
-      vec3 col = mix(uSkyHorizon, uSkyZenith, pow(h, 0.54));
-
-      float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-      col += uSunGlow * pow(sunDot, 10.0) * 0.42;
-      col += uSunGlow * smoothstep(0.9968, 0.9994, sunDot) * 1.45;
-
-      if (dir.y > 0.025) {
-        vec2 cloudUv = dir.xz / (dir.y + 0.24) * 1.25 + vec2(uTime * 0.008, uTime * 0.004);
-        float c1 = fbm(cloudUv);
-        float c2 = fbm(cloudUv * 2.3 - vec2(uTime * 0.005, 0.0));
-        float cloudMask = smoothstep(0.45, 0.82, c1 * 0.7 + c2 * 0.3) * smoothstep(0.02, 0.22, dir.y) * (1.0 - uAuroraStrength * 0.68);
-        vec3 cloudCol = mix(uSkyHorizon * 1.12, uSunGlow, 0.26 + 0.48 * pow(sunDot, 3.0));
-        col = mix(col, cloudCol, cloudMask * 0.58);
-      }
-
-      if (uAuroraStrength > 0.01 && dir.y > 0.02) {
-        vec2 aUv = vec2(dir.x * 3.4, dir.z * 2.2) + vec2(uTime * 0.05, -uTime * 0.03);
-        float ribbon1 = sin(aUv.x * 2.4 + fbm(aUv * 1.5) * 4.2);
-        float ribbon2 = cos(aUv.x * 1.6 - aUv.y * 1.9 + uTime * 0.14);
-        float curtain = smoothstep(0.08, 0.88, ribbon1 * 0.6 + ribbon2 * 0.4) * exp(-abs(dir.y - 0.3) * 2.5);
-        vec3 aurGreen = vec3(0.18, 1.0, 0.68);
-        vec3 aurViolet = vec3(0.35, 0.58, 1.0);
-        vec3 aur = mix(aurGreen, aurViolet, smoothstep(0.15, 0.6, dir.y));
-        col += aur * curtain * uAuroraStrength * 1.45;
-
-        float stars = smoothstep(0.994, 0.999, hash(floor(dir.xz / max(0.15, dir.y) * 115.0)));
-        col += vec3(0.85, 0.92, 1.0) * stars * uAuroraStrength * 0.85 * smoothstep(0.08, 0.35, dir.y);
-      }
-
-      gl_FragColor = vec4(col, 1.0);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-    }
-  `;
-
-  const mat = new THREE.ShaderMaterial({
-    uniforms,
-    vertexShader,
-    fragmentShader,
-    side: THREE.BackSide,
-    depthWrite: false,
-  });
-
-  return { mesh: new THREE.Mesh(geo, mat), uniforms };
-}
-
 function createTieredSpruceGeometry() {
   const parts = [];
-
-  // Dark tapered bark trunk
   const trunk = new THREE.CylinderGeometry(0.05, 0.11, 0.9, 7);
   trunk.translate(0, 0.45, 0);
   const tCount = trunk.attributes.position.count;
@@ -286,7 +108,6 @@ function createTieredSpruceGeometry() {
   trunk.setAttribute('color', new THREE.BufferAttribute(tCol, 3));
   parts.push(trunk);
 
-  // 4 layered irregular spruce bough tiers
   const tiers = [
     { y: 0.95, r: 0.72, h: 1.05, shade: 0.78 },
     { y: 1.55, r: 0.58, h: 0.95, shade: 0.88 },
@@ -304,7 +125,6 @@ function createTieredSpruceGeometry() {
       let x = pos.getX(i);
       let y = pos.getY(i);
       let z = pos.getZ(i);
-      // Ruffle lower skirt edges asymmetrically for organic branch tips
       if (y < 0) {
         const ang = Math.atan2(z, x);
         const branchWave = 0.82 + Math.sin(ang * 5 + t * 1.9) * 0.18 + Math.cos(ang * 3 - t) * 0.1;
@@ -314,10 +134,10 @@ function createTieredSpruceGeometry() {
       }
       pos.setXYZ(i, x, y + tier.y, z);
 
-      const tipBoost = y > 0 ? 1.1 : 0.84;
-      col[i * 3] = 0.12 * tier.shade * tipBoost;
-      col[i * 3 + 1] = 0.24 * tier.shade * tipBoost;
-      col[i * 3 + 2] = 0.17 * tier.shade * tipBoost;
+      const tipBoost = y > 0 ? 1.05 : 0.82;
+      col[i * 3] = 0.055 * tier.shade * tipBoost;
+      col[i * 3 + 1] = 0.115 * tier.shade * tipBoost;
+      col[i * 3 + 2] = 0.08 * tier.shade * tipBoost;
     }
     cone.computeVertexNormals();
     cone.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -327,124 +147,89 @@ function createTieredSpruceGeometry() {
   return mergeGeometries(parts);
 }
 
-function buildMountainsAndSpruces(scene) {
-  const mountainGroup = new THREE.Group();
-
-  const ridgeSpecs = [
-    { x: -58, z: -68, w: 84, d: 44, h: 27, seed: 1.4, segX: 112, segZ: 44 },
-    { x: 4, z: -78, w: 96, d: 48, h: 33, seed: 3.1, segX: 128, segZ: 48 },
-    { x: 60, z: -64, w: 80, d: 44, h: 25, seed: 5.7, segX: 112, segZ: 44 },
-    { x: -72, z: -30, w: 54, d: 52, h: 19, seed: 8.2, segX: 72, segZ: 48 },
-    { x: 70, z: -28, w: 54, d: 52, h: 20, seed: 10.6, segX: 72, segZ: 48 },
-    // Distant atmospheric haze range
-    { x: 0, z: -112, w: 220, d: 56, h: 42, seed: 14.3, segX: 140, segZ: 36 },
-  ];
-
-  const ridgeMat = new THREE.MeshStandardMaterial({
+function createWetRockMaterial(pbrAssets) {
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.86,
+    metalness: 0.05,
     vertexColors: true,
-    roughness: 0.9,
-    metalness: 0.03,
-    flatShading: false,
   });
 
-  const spruceMatrices = [];
-  const spruceColors = [];
-  const dummy = new THREE.Object3D();
+  mat.customProgramCacheKey = () => 'wet-rock';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vWetWorldPos;'
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        '#include <worldpos_vertex>\nvWetWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;'
+      );
 
-  for (let rIdx = 0; rIdx < ridgeSpecs.length; rIdx++) {
-    const r = ridgeSpecs[rIdx];
-    const geo = new THREE.PlaneGeometry(r.w, r.d, r.segX, r.segZ);
-    geo.rotateX(-Math.PI / 2);
-    const pos = geo.attributes.position;
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vWetWorldPos;'
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float wetMask = 1.0 - smoothstep(0.08, 1.18, vWetWorldPos.y);
+        diffuseColor.rgb *= mix(1.0, 0.44, wetMask);`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        float wetRoughMask = 1.0 - smoothstep(0.08, 1.18, vWetWorldPos.y);
+        roughnessFactor = mix(roughnessFactor, 0.08, wetRoughMask);`
+      );
+  };
 
-    for (let i = 0; i < pos.count; i++) {
-      const lx = pos.getX(i);
-      const lz = pos.getZ(i);
-      const nx = lx / (r.w * 0.5);
-      const nz = lz / (r.d * 0.5);
-
-      const envX = Math.pow(Math.max(0, 1 - nx * nx * 0.92), 1.15);
-      const envZ = Math.pow(Math.max(0, 1 - nz * nz * 0.94), 1.1);
-      const ridge = ridgedFbm(lx * 0.055 + r.seed, lz * 0.065 - r.seed * 0.7, 5);
-      const strata = Math.sin(ridge * 14.0 + lx * 0.09) * 0.04;
-      const height = Math.max(-0.8, envX * envZ * r.h * (0.28 + ridge * 1.05 + strata) - 0.65);
-      pos.setY(i, height);
-    }
-
-    geo.computeVertexNormals();
-    const norm = geo.attributes.normal;
-    const colors = new Float32Array(pos.count * 3);
-    const c = new THREE.Color();
-
-    for (let i = 0; i < pos.count; i++) {
-      const lx = pos.getX(i);
-      const y = pos.getY(i);
-      const lz = pos.getZ(i);
-      const slopeY = norm.getY(i); // 1 = flat, 0 = vertical cliff
-
-      const nTex = noise2D(lx * 0.25 + r.seed, lz * 0.25);
-      const snowLine = r.h * (0.52 + nTex * 0.14);
-
-      if (y > snowLine && slopeY > 0.56) {
-        c.setHex(0xdce7f0); // alpine snow accumulation on ledges/ridges
-      } else if (y < 1.1) {
-        c.setHex(0x212931); // wet shoreline granite
-      } else if (slopeY > 0.78 && y < r.h * 0.42) {
-        c.setHex(0x2d4031); // mossy Nordic heather/pine slope
-      } else if (slopeY < 0.65) {
-        c.setHex(0x3a434d).lerp(new THREE.Color(0x525d69), nTex * 0.5); // vertical granite cliff strata
-      } else {
-        c.setHex(0x303b3e).lerp(new THREE.Color(0x46525a), nTex * 0.6);
-      }
-      colors[i * 3] = c.r;
-      colors[i * 3 + 1] = c.g;
-      colors[i * 3 + 2] = c.b;
-
-      // Scatter multi-tiered spruce trees organically along lower/mid slopes (skip distant background range)
-      if (rIdx < 5 && y > 1.3 && y < r.h * 0.42 && slopeY > 0.72) {
-        const density = hash2(lx * 1.7 + r.seed, lz * 2.3);
-        if (density > 0.87) {
-          dummy.position.set(r.x + lx, y - 0.15, r.z + lz);
-          const s = 0.65 + hash2(lx, lz) * 0.75;
-          dummy.scale.set(s, s * (0.95 + hash2(lz, lx) * 0.35), s);
-          dummy.rotation.set((hash2(lx, 1) - 0.5) * 0.12, hash2(lx, lz) * Math.PI * 2, (hash2(1, lz) - 0.5) * 0.12);
-          dummy.updateMatrix();
-          spruceMatrices.push(dummy.matrix.clone());
-          const tint = new THREE.Color().setHSL(0.36 + (hash2(lx, 9) - 0.5) * 0.05, 0.28, 0.85 + hash2(9, lz) * 0.3);
-          spruceColors.push(tint);
-        }
-      }
-    }
-
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const mesh = new THREE.Mesh(geo, ridgeMat);
-    mesh.position.set(r.x, 0, r.z);
-    mesh.receiveShadow = true;
-    mountainGroup.add(mesh);
-  }
-
-  const spruceGeo = createTieredSpruceGeometry();
-  const spruceMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.88,
-    metalness: 0.02,
+  pbrAssets.ready.then(() => {
+    mat.map = pbrAssets.rock.map;
+    mat.normalMap = pbrAssets.rock.normalMap;
+    mat.normalScale = new THREE.Vector2(1.2, 1.2);
+    mat.roughnessMap = pbrAssets.rock.roughnessMap;
+    mat.needsUpdate = true;
   });
-  const count = Math.max(1, spruceMatrices.length);
-  const spruceInst = new THREE.InstancedMesh(spruceGeo, spruceMat, count);
-  for (let i = 0; i < spruceMatrices.length; i++) {
-    spruceInst.setMatrixAt(i, spruceMatrices[i]);
-    spruceInst.setColorAt(i, spruceColors[i]);
-  }
-  spruceInst.instanceMatrix.needsUpdate = true;
-  if (spruceInst.instanceColor) spruceInst.instanceColor.needsUpdate = true;
-  mountainGroup.add(spruceInst);
 
-  scene.add(mountainGroup);
+  return mat;
 }
 
-function buildSculptedRockMesh(seed, sx, sy, sz, isBasaltStack = false) {
+function createWindSpruceMaterial(windUniform) {
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.86,
+    metalness: 0.02,
+  });
+  mat.customProgramCacheKey = () => 'wind-sway';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = windUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nuniform float uWindTime;'
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float swayAmt = max(0.0, position.y - 0.5) * 0.045;
+        vec3 instPos = vec3(0.0);
+        #ifdef USE_INSTANCING
+          instPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+        #endif
+        transformed.x += sin(uWindTime * 1.45 + instPos.x * 0.4 + instPos.z * 0.3) * swayAmt;
+        transformed.z += cos(uWindTime * 1.1 + instPos.z * 0.35) * swayAmt * 0.6;`
+      );
+  };
+  return mat;
+}
+
+function buildSculptedRockMesh(seed, sx, sy, sz, rockMat, isBasaltStack = false) {
   const geo = new THREE.IcosahedronGeometry(1.0, 4);
   const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
 
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i);
@@ -455,7 +240,6 @@ function buildSculptedRockMesh(seed, sx, sy, sz, isBasaltStack = false) {
     const n2 = ridgedFbm(x * 1.8 + y * 1.2 + seed, z * 1.8 - y * 0.9, 3);
 
     if (isBasaltStack) {
-      // Stepped volcanic basalt terraces + vertical columnar flutes
       const ang = Math.atan2(z, x);
       const columns = Math.abs(Math.sin(ang * 5.0 + seed)) * 0.16;
       const taper = THREE.MathUtils.lerp(1.12, 0.42, (y + 1) * 0.5);
@@ -465,13 +249,17 @@ function buildSculptedRockMesh(seed, sx, sy, sz, isBasaltStack = false) {
       z = z * taper * disp - step * 0.6;
       y = y * (0.95 + n1 * 0.22);
     } else {
-      // Smoothly weathered coastal granite boulder with fissures
       const disp = 0.78 + n2 * 0.36 + (n1 - 0.5) * 0.18;
       x *= disp;
       z *= disp;
       y = y * (0.85 + n1 * 0.24) + (y > 0 ? 0.06 : 0);
     }
     pos.setXYZ(i, x * sx, y * sy, z * sz);
+
+    // Triplanar-friendly spherical/cylindrical UVs for crisp rock strata mapping
+    const u = Math.atan2(z, x) / (Math.PI * 2) + 0.5;
+    const v = (y + 1.0) * 0.5;
+    uv.setXY(i, u * 2.0, v * 1.5);
   }
 
   geo.computeVertexNormals();
@@ -480,31 +268,20 @@ function buildSculptedRockMesh(seed, sx, sy, sz, isBasaltStack = false) {
   const c = new THREE.Color();
 
   for (let i = 0; i < pos.count; i++) {
-    const px = pos.getX(i);
-    const py = pos.getY(i);
-    const pz = pos.getZ(i);
     const ny = norm.getY(i);
-    const n = noise2D(px * 0.9 + seed, pz * 0.9);
-
-    if (py < -sy * 0.12) {
-      c.setHex(0x181f26); // wet dark tidal waterline collar
-    } else if (ny > 0.58 && py > sy * 0.15) {
-      c.setHex(isBasaltStack ? 0x455159 : 0x3f4c3d).lerp(new THREE.Color(0x636f78), n * 0.45); // lichen/moss highlight
+    const py = pos.getY(i);
+    if (ny > 0.62 && py > sy * 0.15) {
+      c.setHex(0xc8d4c5); // subtle moss/lichen tint on upward rock shelves
     } else {
-      c.setHex(isBasaltStack ? 0x2f3842 : 0x444d56).lerp(new THREE.Color(0x5c6670), n * 0.4);
+      c.setHex(0xe8ecf0);
     }
     colors[i * 3] = c.r;
     colors[i * 3 + 1] = c.g;
     colors[i * 3 + 2] = c.b;
   }
-
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  const mat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.86,
-    metalness: 0.05,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
+
+  const mesh = new THREE.Mesh(geo, rockMat);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
@@ -527,13 +304,13 @@ function buildSculptedIceFloe(seed, sx, sy, sz) {
   geo.computeVertexNormals();
 
   const mat = new THREE.MeshPhysicalMaterial({
-    color: 0xd8f1fa,
+    color: 0xdff5fc,
     emissive: 0x164a5e,
-    emissiveIntensity: 0.18,
-    roughness: 0.18,
+    emissiveIntensity: 0.14,
+    roughness: 0.16,
     metalness: 0.02,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.1,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.08,
     flatShading: true,
   });
   const mesh = new THREE.Mesh(geo, mat);
@@ -554,26 +331,49 @@ function buildHelicalRope(radius, turns, height, tubeRadius, mat) {
   return new THREE.Mesh(new THREE.TubeGeometry(curve, steps, tubeRadius, 6, false), mat);
 }
 
-function buildTimberPier(woodTex, glowTex) {
+function createGlowSpriteTexture() {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
+  g.addColorStop(0.0, 'rgba(255, 224, 150, 0.95)');
+  g.addColorStop(0.3, 'rgba(255, 178, 84, 0.45)');
+  g.addColorStop(1.0, 'rgba(255, 140, 40, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function buildTimberPier(pbrAssets, glowTex) {
   const pier = new THREE.Group();
   const woodMat = new THREE.MeshStandardMaterial({
-    map: woodTex.map,
-    bumpMap: woodTex.bumpMap,
-    bumpScale: 0.018,
-    roughness: 0.84,
+    color: 0xd8cec2,
+    roughness: 0.85,
     metalness: 0.04,
   });
   const darkWoodMat = new THREE.MeshStandardMaterial({
-    map: woodTex.map,
-    bumpMap: woodTex.bumpMap,
-    bumpScale: 0.022,
-    color: 0x736355,
+    color: 0xa09182,
     roughness: 0.9,
+    metalness: 0.03,
   });
+
+  pbrAssets.ready.then(() => {
+    for (const m of [woodMat, darkWoodMat]) {
+      m.map = pbrAssets.wood.map;
+      m.normalMap = pbrAssets.wood.normalMap;
+      m.normalScale = new THREE.Vector2(1.15, 1.15);
+      m.roughnessMap = pbrAssets.wood.roughnessMap;
+      m.needsUpdate = true;
+    }
+  });
+
   const ironMat = new THREE.MeshStandardMaterial({
     color: 0x20272e,
-    roughness: 0.48,
-    metalness: 0.82,
+    roughness: 0.44,
+    metalness: 0.86,
   });
   const ropeMat = new THREE.MeshStandardMaterial({
     color: 0xa48a62,
@@ -581,7 +381,6 @@ function buildTimberPier(woodTex, glowTex) {
     metalness: 0.02,
   });
 
-  // Heavy support stringer beams beneath planks
   for (const bx of [-2.8, 0, 2.8]) {
     const stringer = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 9.2), darkWoodMat);
     stringer.position.set(bx, 0.5, 6.4);
@@ -589,7 +388,6 @@ function buildTimberPier(woodTex, glowTex) {
     pier.add(stringer);
   }
 
-  // Individual beveled cedar planks with seam gaps
   const plankCount = 20;
   const startZ = 2.0;
   const stepZ = 0.45;
@@ -603,7 +401,6 @@ function buildTimberPier(woodTex, glowTex) {
     pier.add(plank);
   }
 
-  // Side timber curb rails
   for (const sx of [-3.52, 3.52]) {
     const curb = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 9.2), darkWoodMat);
     curb.position.set(sx, 0.82, 6.3);
@@ -612,7 +409,6 @@ function buildTimberPier(woodTex, glowTex) {
     pier.add(curb);
   }
 
-  // Submerged pilings wrapped with coiled hemp rope
   for (const px of [-3.3, 3.3]) {
     for (const pz of [2.15, 5.3, 8.4]) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.21, 3.3, 12), darkWoodMat);
@@ -629,7 +425,6 @@ function buildTimberPier(woodTex, glowTex) {
     }
   }
 
-  // Mooring bollards with curved cap & rope loop
   for (const bx of [-3.15, 3.15]) {
     const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.46, 14), ironMat);
     bollard.position.set(bx, 1.05, 2.25);
@@ -640,7 +435,6 @@ function buildTimberPier(woodTex, glowTex) {
     pier.add(cap);
   }
 
-  // Coiled dockside rope & weathered wooden tackle crate on pier edge
   const coil = new THREE.Group();
   for (let c = 0; c < 3; c++) {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.22 - c * 0.045, 0.025, 8, 20), ropeMat);
@@ -670,7 +464,6 @@ function buildTimberPier(woodTex, glowTex) {
   crate.rotation.y = -0.26;
   pier.add(crate);
 
-  // Wrought-iron arched post + octagonal brass & glowing glass lantern
   const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 1.95, 10), darkWoodMat);
   post.position.set(-2.82, 1.78, 2.45);
   post.castShadow = true;
@@ -682,10 +475,9 @@ function buildTimberPier(woodTex, glowTex) {
     new THREE.Vector3(-2.36, 2.74, 2.45),
     new THREE.Vector3(-2.32, 2.6, 2.45),
   ]);
-  const bracket = new THREE.Mesh(new THREE.TubeGeometry(bracketCurve, 16, 0.024, 7, false), ironMat);
-  pier.add(bracket);
+  pier.add(new THREE.Mesh(new THREE.TubeGeometry(bracketCurve, 16, 0.024, 7, false), ironMat));
 
-  const brassMat = new THREE.MeshStandardMaterial({ color: 0xb8904a, metalness: 0.85, roughness: 0.28 });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xb8904a, metalness: 0.88, roughness: 0.24 });
   const lanternCap = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.14, 6), brassMat);
   lanternCap.position.set(-2.32, 2.54, 2.45);
   pier.add(lanternCap);
@@ -694,7 +486,13 @@ function buildTimberPier(woodTex, glowTex) {
   lanternBase.position.set(-2.32, 2.26, 2.45);
   pier.add(lanternBase);
 
-  const glassMat = new THREE.MeshBasicMaterial({ color: 0xffe4a3 });
+  // HDR emissive filament feeds selective UnrealBloomPass (> 1.08)
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xffe4a3,
+    emissive: 0xffb85c,
+    emissiveIntensity: 2.6,
+    roughness: 0.15,
+  });
   const lanternGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.088, 0.22, 6), glassMat);
   lanternGlow.position.set(-2.32, 2.39, 2.45);
   pier.add(lanternGlow);
@@ -716,23 +514,29 @@ function buildTimberPier(woodTex, glowTex) {
   lanternLight.position.set(-2.32, 2.38, 2.45);
   pier.add(lanternLight);
 
-  return { group: pier, lanternLight, glowSprite };
+  return { group: pier, lanternLight, glowSprite, glassMat };
 }
 
-function buildClinkerBoat(woodTex) {
+function buildClinkerBoat(pbrAssets) {
   const boat = new THREE.Group();
   const hullMat = new THREE.MeshStandardMaterial({
-    map: woodTex.map,
-    bumpMap: woodTex.bumpMap,
-    bumpScale: 0.02,
-    color: 0x8f6b49,
+    color: 0xbda78e,
     roughness: 0.78,
     metalness: 0.04,
   });
   const oakMat = new THREE.MeshStandardMaterial({ color: 0x453224, roughness: 0.85 });
   const trimMat = new THREE.MeshStandardMaterial({ color: 0x243b4a, roughness: 0.68 });
+  const oarMat = new THREE.MeshStandardMaterial({ color: 0xcab090, roughness: 0.78 });
 
-  // Sculpted double-ended Nordic skiff hull (curved taper bow/stern)
+  pbrAssets.ready.then(() => {
+    for (const m of [hullMat, oarMat]) {
+      m.map = pbrAssets.wood.map;
+      m.normalMap = pbrAssets.wood.normalMap;
+      m.roughnessMap = pbrAssets.wood.roughnessMap;
+      m.needsUpdate = true;
+    }
+  });
+
   const hullGeo = new THREE.CylinderGeometry(0.85, 0.56, 4.2, 18, 8, false, 0, Math.PI);
   hullGeo.rotateZ(Math.PI / 2);
   hullGeo.rotateY(Math.PI / 2);
@@ -741,7 +545,7 @@ function buildClinkerBoat(woodTex) {
     let x = pos.getX(i);
     let y = pos.getY(i);
     let z = pos.getZ(i);
-    const nz = z / 2.1; // -1 stern .. +1 bow
+    const nz = z / 2.1;
     const beamTaper = Math.max(0.1, Math.cos(nz * Math.PI * 0.44));
     const sheerLift = Math.pow(Math.abs(nz), 2.1) * 0.26;
     x *= beamTaper * 1.15;
@@ -754,7 +558,6 @@ function buildClinkerBoat(woodTex) {
   hull.receiveShadow = true;
   boat.add(hull);
 
-  // Curved gunwale rail along rim
   const railPts = [];
   for (let s = 0; s <= 24; s++) {
     const a = (s / 24) * Math.PI * 2;
@@ -766,17 +569,15 @@ function buildClinkerBoat(woodTex) {
     railPts.push(new THREE.Vector3(x, y, z));
   }
   const railCurve = new THREE.CatmullRomCurve3(railPts, true);
-  const gunwale = new THREE.Mesh(new THREE.TubeGeometry(railCurve, 36, 0.042, 7, true), trimMat);
-  boat.add(gunwale);
+  boat.add(new THREE.Mesh(new THREE.TubeGeometry(railCurve, 36, 0.042, 7, true), trimMat));
 
-  // Thwarts (benches) & resting wooden oars
   for (const bz of [-0.65, 0.45]) {
     const bench = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.06, 0.3), oakMat);
     bench.position.set(0, 0.02, bz);
     boat.add(bench);
   }
   for (const side of [-1, 1]) {
-    const oarShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.025, 2.2, 8), woodMatOr(woodTex));
+    const oarShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.025, 2.2, 8), oarMat);
     oarShaft.rotation.x = Math.PI / 2;
     oarShaft.position.set(side * 0.34, 0.08, -0.15);
     oarShaft.rotation.z = side * 0.06;
@@ -788,55 +589,50 @@ function buildClinkerBoat(woodTex) {
   return boat;
 }
 
-function woodMatOr(woodTex) {
-  return new THREE.MeshStandardMaterial({ map: woodTex.map, color: 0xa2835e, roughness: 0.78 });
-}
-
-function buildSpotProps() {
-  // Spot 1: Timber Pier coastal granite boulders
+function buildSpotPropsAndShorePines(scene, rockMat, windUniform) {
+  // Flanking rocky headlands & reefs so the distant photographic fjord panorama shines cleanly at center
   const pierRocks = new THREE.Group();
   const pierDefs = [
-    [-12.5, -0.45, -16.5, 3.0, 2.2, 2.6, 1.3],
-    [13.4, -0.45, -18.0, 3.4, 2.6, 2.8, 3.7],
-    [-18.0, -0.5, -26.0, 4.2, 3.4, 3.8, 5.2],
+    [-16.5, -0.5, -18.5, 4.2, 2.6, 3.4, 1.3],
+    [17.5, -0.5, -20.0, 4.6, 3.0, 3.6, 3.7],
+    [-23.5, -0.55, -28.0, 6.2, 4.2, 4.8, 5.2],
+    [24.0, -0.55, -29.0, 6.0, 4.0, 4.5, 7.1],
   ];
   const pierObs = [];
   for (const [x, y, z, sx, sy, sz, sd] of pierDefs) {
-    const r = buildSculptedRockMesh(sd, sx, sy, sz, false);
+    const r = buildSculptedRockMesh(sd, sx, sy, sz, rockMat, false);
     r.position.set(x, y + sy * 0.28, z);
     pierRocks.add(r);
     pierObs.push({ x, z, r: Math.max(sx, sz) * 0.92 });
   }
 
-  // Spot 2: Basalt Reef asymmetric volcanic sea stacks & low wave-washed reefs
   const basaltGroup = new THREE.Group();
   const basaltDefs = [
-    [-11.6, -0.45, -17.2, 2.3, 5.8, 2.1, 2.1, true],
-    [-14.2, -0.5, -18.8, 2.1, 3.1, 1.9, 4.4, false],
-    [-9.2, -0.55, -15.4, 1.6, 1.25, 1.4, 6.7, false],
-    [11.8, -0.45, -19.2, 2.6, 6.3, 2.3, 8.3, true],
-    [14.8, -0.5, -21.5, 2.2, 3.5, 2.0, 9.9, false],
-    [-18.2, -0.5, -28.0, 3.8, 7.6, 3.2, 11.4, true],
-    [18.6, -0.5, -30.0, 3.4, 6.8, 3.0, 13.1, true],
+    [-14.2, -0.45, -18.2, 2.8, 5.4, 2.5, 2.1, true],
+    [-17.8, -0.5, -20.6, 3.4, 3.3, 3.0, 4.4, false],
+    [-11.2, -0.55, -16.2, 1.8, 1.15, 1.5, 6.7, false],
+    [14.6, -0.45, -19.8, 3.0, 5.8, 2.7, 8.3, true],
+    [18.2, -0.5, -22.8, 3.2, 3.6, 2.8, 9.9, false],
+    [-22.5, -0.5, -29.0, 5.2, 6.4, 4.2, 11.4, true],
+    [23.0, -0.5, -31.0, 4.8, 5.9, 4.0, 13.1, true],
   ];
   const basaltObs = [];
   for (const [x, y, z, sx, sy, sz, sd, stack] of basaltDefs) {
-    const r = buildSculptedRockMesh(sd, sx, sy, sz, stack);
-    r.position.set(x, y + sy * 0.36, z);
+    const r = buildSculptedRockMesh(sd, sx, sy, sz, rockMat, stack);
+    r.position.set(x, y + sy * 0.34, z);
     basaltGroup.add(r);
     if (basaltObs.length < 6) {
       basaltObs.push({ x, z, r: Math.max(sx, sz) * 0.95 });
     }
   }
 
-  // Spot 3: Glacial Trench translucent ice floes & deep fjord cliffs
   const glacialGroup = new THREE.Group();
   const floeDefs = [
-    [-10.8, -0.1, -16.2, 3.1, 1.25, 2.5, 1.8],
-    [11.4, -0.1, -20.5, 3.8, 1.7, 3.1, 3.5],
-    [-15.8, -0.15, -27.5, 4.8, 2.9, 4.1, 6.2],
-    [17.2, -0.15, -31.5, 5.2, 3.3, 4.4, 8.9],
-    [-6.8, -0.08, -23.0, 2.2, 0.85, 1.8, 10.4],
+    [-12.2, -0.1, -16.8, 3.4, 1.2, 2.7, 1.8],
+    [13.0, -0.1, -20.5, 4.0, 1.65, 3.2, 3.5],
+    [-17.8, -0.15, -27.5, 5.0, 2.7, 4.2, 6.2],
+    [19.2, -0.15, -31.5, 5.4, 3.1, 4.4, 8.9],
+    [-7.8, -0.08, -23.0, 2.3, 0.82, 1.9, 10.4],
   ];
   const glacialObs = [];
   for (const [x, y, z, sx, sy, sz, sd] of floeDefs) {
@@ -846,7 +642,28 @@ function buildSpotProps() {
     glacialObs.push({ x, z, r: Math.max(sx, sz) * 0.92 });
   }
 
-  return { pierRocks, pierObs, basaltGroup, basaltObs, glacialGroup, glacialObs };
+  // Subtle wind-swaying shore pines perched only on far outer rocky headlands
+  const pineSpots = [
+    [-22.5, 2.3, -27.5, 1.4],
+    [-24.2, 2.0, -28.8, 1.1],
+    [23.2, 2.1, -28.4, 1.35],
+    [24.8, 1.8, -29.6, 1.05],
+  ];
+  const spruceGeo = createTieredSpruceGeometry();
+  const spruceMat = createWindSpruceMaterial(windUniform);
+  const spruceInst = new THREE.InstancedMesh(spruceGeo, spruceMat, pineSpots.length);
+  const dummy = new THREE.Object3D();
+  pineSpots.forEach(([x, y, z, s], i) => {
+    dummy.position.set(x, y, z);
+    dummy.scale.set(s, s * 1.1, s);
+    dummy.rotation.set(0, i * 1.3, 0);
+    dummy.updateMatrix();
+    spruceInst.setMatrixAt(i, dummy.matrix);
+  });
+  spruceInst.instanceMatrix.needsUpdate = true;
+  scene.add(spruceInst);
+
+  return { pierRocks, pierObs, basaltGroup, basaltObs, glacialGroup, glacialObs, spruceInst };
 }
 
 function buildFjordGulls(scene) {
@@ -879,10 +696,10 @@ function buildFjordGulls(scene) {
       wingL,
       wingR,
       cx: (i - 1) * 7.5,
-      cz: -22 - i * 6,
+      cz: -24 - i * 6,
       rx: 7 + i * 2.5,
       rz: 4.5 + i * 1.6,
-      alt: 7.5 + i * 1.8,
+      alt: 7.2 + i * 1.7,
       speed: 0.32 + i * 0.06,
       phase: i * 2.1,
     });
@@ -890,10 +707,7 @@ function buildFjordGulls(scene) {
   return gulls;
 }
 
-export function createEnvironment(scene, renderer) {
-  const sky = createSkyDome();
-  scene.add(sky.mesh);
-
+export function createEnvironment(scene, renderer, pbrAssets) {
   const sunLight = new THREE.DirectionalLight(0xffb56b, 2.75);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(2048, 2048);
@@ -906,96 +720,83 @@ export function createEnvironment(scene, renderer) {
   sunLight.shadow.bias = -0.0005;
   scene.add(sunLight);
 
-  const hemiLight = new THREE.HemisphereLight(0x8d82a8, 0x1c2531, 0.95);
+  const hemiLight = new THREE.HemisphereLight(0x8d82a8, 0x1c2531, 0.9);
   scene.add(hemiLight);
 
-  const rimLight = new THREE.DirectionalLight(0x9be2f5, 0.95);
+  const rimLight = new THREE.DirectionalLight(0x9be2f5, 0.9);
   rimLight.position.set(-8, 6, 12);
   scene.add(rimLight);
 
-  scene.fog = new THREE.FogExp2(0x8b6f7a, 0.0095);
+  scene.fog = new THREE.FogExp2(0x8b6f7a, 0.0085);
+  scene.backgroundBlurriness = 0.01;
+  scene.environmentIntensity = 1.15;
+  // Rotate equirectangular panorama so u = 0.5 hero fjord valley aligns straight ahead (-Z)
+  scene.backgroundRotation.y = Math.PI * 0.5;
+  scene.environmentRotation.y = Math.PI * 0.5;
 
-  const woodTex = createWoodTextures();
+  const windUniform = { value: 0 };
   const glowTex = createGlowSpriteTexture();
+  const rockMat = createWetRockMaterial(pbrAssets);
 
-  buildMountainsAndSpruces(scene);
-  const pier = buildTimberPier(woodTex, glowTex);
+  const pier = buildTimberPier(pbrAssets, glowTex);
   scene.add(pier.group);
 
-  const boat = buildClinkerBoat(woodTex);
+  const boat = buildClinkerBoat(pbrAssets);
   scene.add(boat);
 
-  const props = buildSpotProps();
+  const props = buildSpotPropsAndShorePines(scene, rockMat, windUniform);
   scene.add(props.pierRocks);
   scene.add(props.basaltGroup);
   scene.add(props.glacialGroup);
 
   const gulls = buildFjordGulls(scene);
+  let lastMood = null;
 
-  // Pre-bake clean static PMREM environment maps once for each mood (zero runtime stutter)
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envMaps = new Map();
-  const probeScene = new THREE.Scene();
-  const probeSky = createSkyDome();
-  probeScene.add(probeSky.mesh);
+  function applyMoodInternal(mood) {
+    lastMood = mood;
+    const skyTex = pbrAssets.skies[mood.id] ?? null;
+    if (skyTex) {
+      scene.background = skyTex;
+      scene.environment = skyTex;
+    } else {
+      scene.background = new THREE.Color(mood.skyHorizon);
+    }
 
-  for (const mood of MOODS) {
-    probeSky.uniforms.uSkyZenith.value.setHex(mood.skyZenith);
-    probeSky.uniforms.uSkyHorizon.value.setHex(mood.skyHorizon);
-    probeSky.uniforms.uSunGlow.value.setHex(mood.skySunGlow);
-    probeSky.uniforms.uAuroraStrength.value = mood.auroraStrength;
-    probeSky.uniforms.uSunDir.value
+    sunLight.color.setHex(mood.sunColor);
+    sunLight.intensity = mood.sunIntensity;
+    sunLight.position
       .set(
         Math.sin(mood.sunAzimuth) * Math.cos(mood.sunElevation),
         Math.sin(mood.sunElevation),
         -Math.cos(mood.sunAzimuth) * Math.cos(mood.sunElevation)
       )
-      .normalize();
-    const rt = pmrem.fromScene(probeScene, 0.04);
-    envMaps.set(mood.id, rt.texture);
-  }
-  pmrem.dispose();
+      .multiplyScalar(42);
 
-  let currentMoodId = null;
+    hemiLight.color.setHex(mood.hemiSky);
+    hemiLight.groundColor.setHex(mood.hemiGround);
+    hemiLight.intensity = mood.hemiIntensity;
+
+    scene.fog.color.setHex(mood.fogColor);
+    scene.fog.density = mood.fogDensity;
+
+    pier.lanternLight.intensity = mood.lanternIntensity;
+    pier.glassMat.emissiveIntensity = 0.8 + mood.lanternIntensity * 0.52;
+    pier.glowSprite.material.opacity = Math.min(1, 0.22 + mood.lanternIntensity * 0.16);
+    renderer.toneMappingExposure = mood.exposure;
+  }
+
+  pbrAssets.ready.then(() => {
+    if (lastMood) applyMoodInternal(lastMood);
+  });
 
   return {
-    applyMood(mood) {
-      if (currentMoodId !== mood.id) {
-        currentMoodId = mood.id;
-        scene.environment = envMaps.get(mood.id) ?? null;
-      }
-      sunLight.color.setHex(mood.sunColor);
-      sunLight.intensity = mood.sunIntensity;
-      sunLight.position
-        .set(
-          Math.sin(mood.sunAzimuth) * Math.cos(mood.sunElevation),
-          Math.sin(mood.sunElevation),
-          -Math.cos(mood.sunAzimuth) * Math.cos(mood.sunElevation)
-        )
-        .multiplyScalar(42);
-
-      hemiLight.color.setHex(mood.hemiSky);
-      hemiLight.groundColor.setHex(mood.hemiGround);
-      hemiLight.intensity = mood.hemiIntensity;
-
-      scene.fog.color.setHex(mood.fogColor);
-      scene.fog.density = mood.fogDensity;
-
-      sky.uniforms.uSkyZenith.value.setHex(mood.skyZenith);
-      sky.uniforms.uSkyHorizon.value.setHex(mood.skyHorizon);
-      sky.uniforms.uSunGlow.value.setHex(mood.skySunGlow);
-      sky.uniforms.uAuroraStrength.value = mood.auroraStrength;
-      sky.uniforms.uSunDir.value.copy(sunLight.position).normalize();
-
-      pier.lanternLight.intensity = mood.lanternIntensity;
-      pier.glowSprite.material.opacity = Math.min(1, 0.18 + mood.lanternIntensity * 0.16);
-      renderer.toneMappingExposure = mood.exposure;
-    },
+    applyMood: applyMoodInternal,
 
     applySpot(spot, waterSys = null) {
       props.pierRocks.visible = spot.id === 'pier';
       props.basaltGroup.visible = spot.id === 'reef';
       props.glacialGroup.visible = spot.id === 'trench';
+      props.spruceInst.visible = spot.id !== 'trench';
       pier.group.visible = spot.id === 'pier' || spot.id === 'reef';
       if (spot.id === 'reef') {
         pier.group.position.set(-2.3, 0.1, 0.8);
@@ -1014,7 +815,7 @@ export function createEnvironment(scene, renderer) {
     },
 
     update(time, spot) {
-      sky.uniforms.uTime.value = time;
+      windUniform.value = time;
       const waveY = sampleWaveHeight(boat.position.x, boat.position.z, time, spot.chop);
       const slope = sampleWaveSlope(boat.position.x, boat.position.z, time, spot.chop);
       boat.position.y = 0.12 + waveY * 0.92;

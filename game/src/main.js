@@ -4,6 +4,8 @@ import { PHYSICS } from './config.js';
 import { createCameraFeel } from './feel.js';
 import { createFishAndSplashSystem } from './fish-models.js';
 import { createHud } from './hud.js';
+import { loadPbrAssets } from './pbr-textures.js';
+import { createRenderPipeline } from './render-pipeline.js';
 import { applyShotIfRequested } from './shots.js';
 import { FISH_BEHAVIOR, FishingSimulation, STATES } from './simulation.js';
 import { createEnvironment } from './sky-environment.js';
@@ -22,27 +24,28 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.06;
+renderer.toneMappingExposure = 1.05;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 320);
+const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 420);
 
 const params = new URLSearchParams(window.location.search);
 const seed = Number(params.get('seed')) || 1;
 const sim = new FishingSimulation(seed);
 const audio = new FjordAudio();
 
-const env = createEnvironment(scene, renderer);
-const water = createWaterSystem(scene);
+const pbrAssets = loadPbrAssets(renderer);
+const env = createEnvironment(scene, renderer, pbrAssets);
+const water = createWaterSystem(scene, pbrAssets);
 const tackle = createTackleRig(scene);
-const fishSys = createFishAndSplashSystem(scene);
+const fishSys = createFishAndSplashSystem(scene, pbrAssets);
 const feel = createCameraFeel(camera);
 const hud = createHud(sim, audio, () => hud.refreshStatic());
+const pipeline = createRenderPipeline(renderer, scene, camera);
 
 env.applyMood(sim.getMood());
 env.applySpot(sim.getSpot(), water);
 
-// Wire simulation events to 3D effects, camera feel, and Web Audio
 let elapsedSimTime = 0;
 
 sim.onEvent((type, payload) => {
@@ -98,7 +101,6 @@ sim.onEvent((type, payload) => {
   }
 });
 
-// Input controls (Mouse + Keyboard)
 let lastPointerX = null;
 
 window.addEventListener('pointermove', (e) => {
@@ -161,14 +163,17 @@ window.addEventListener('keyup', (e) => {
 });
 
 window.addEventListener('resize', () => {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  renderer.setPixelRatio(dpr);
   renderer.setSize(window.innerWidth, window.innerHeight);
+  pipeline.resize(window.innerWidth, window.innerHeight, dpr);
 });
 
-// Check deterministic screenshot stager
-const shotState = applyShotIfRequested(sim, env, water, tackle, fishSys, feel, hud);
+window.__SOLVIK_DIAG = () => renderer.info.render;
 
+let shotState = null;
 const timer = new THREE.Timer();
 timer.connect(document);
 
@@ -189,7 +194,7 @@ function renderFrame() {
     tackle.update(0.016, t, sim);
     fishSys.update(0.016, t, sim, camera);
     feel.update(0.016, t, sim, true);
-    renderer.render(scene, camera);
+    pipeline.render();
     window.__SOLVIK_READY = true;
     requestAnimationFrame(renderFrame);
     return;
@@ -201,7 +206,6 @@ function renderFrame() {
     sim.step(simDt);
   }
 
-  // Periodic surface wake ripple while fish is fighting near surface
   if (sim.state === STATES.FIGHTING && elapsedSimTime - lastWakeAt > 0.38) {
     lastWakeAt = elapsedSimTime;
     if (sim.fishBehavior !== FISH_BEHAVIOR.BREACH) {
@@ -225,9 +229,17 @@ function renderFrame() {
   feel.update(rawDt, realTime, sim, false);
   hud.update();
 
-  renderer.render(scene, camera);
+  pipeline.render();
   window.__SOLVIK_READY = true;
   requestAnimationFrame(renderFrame);
 }
 
-renderFrame();
+pbrAssets.ready.then(() => {
+  env.applyMood(sim.getMood());
+  env.applySpot(sim.getSpot(), water);
+  shotState = applyShotIfRequested(sim, env, water, tackle, fishSys, feel, hud);
+  renderFrame();
+  if (shotState) {
+    requestAnimationFrame(renderFrame);
+  }
+});

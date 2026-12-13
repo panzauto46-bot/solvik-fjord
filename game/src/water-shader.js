@@ -30,12 +30,16 @@ export function sampleWaveSlope(x, z, time, chop = 0.7) {
   return { dhx, dhz };
 }
 
-export function createWaterSystem(scene) {
-  const geometry = new THREE.PlaneGeometry(240, 240, 170, 170);
+export function createWaterSystem(scene, pbrAssets) {
+  const geometry = new THREE.PlaneGeometry(340, 340, 170, 170);
   geometry.rotateX(-Math.PI / 2);
 
   const ripples = Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -999, 0));
   const obstacles = Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, 1, 0));
+
+  const fallbackEnv = new THREE.DataTexture(new Uint8Array([36, 58, 76, 255]), 1, 1, THREE.RGBAFormat);
+  fallbackEnv.colorSpace = THREE.SRGBColorSpace;
+  fallbackEnv.needsUpdate = true;
 
   const uniforms = {
     uTime: { value: 0 },
@@ -45,14 +49,17 @@ export function createWaterSystem(scene) {
     uSkyZenith: { value: new THREE.Color(0x1f2f54) },
     uSkyHorizon: { value: new THREE.Color(0xeb8d5a) },
     uAuroraStrength: { value: 0.0 },
-    uShallowColor: { value: new THREE.Color(0x1b6d6c) },
-    uDeepColor: { value: new THREE.Color(0x071d31) },
+    uShallowColor: { value: new THREE.Color(0x145e62) },
+    uDeepColor: { value: new THREE.Color(0x051624) },
     uFogColor: { value: new THREE.Color(0x8b6f7a) },
-    uFogDensity: { value: 0.0095 },
+    uFogDensity: { value: 0.0085 },
     uRipples: { value: ripples },
     uObstacles: { value: obstacles },
     uCastTarget: { value: new THREE.Vector3(0, 0, -16) },
     uShowAimReticle: { value: 1.0 },
+    uNormalMap: { value: pbrAssets.waterNormalMap },
+    uEnvMap: { value: fallbackEnv },
+    uHasEnvMap: { value: 0.0 },
   };
 
   const vertexShader = /* glsl */ `
@@ -136,7 +143,7 @@ export function createWaterSystem(scene) {
       vec3 displaced = gerstnerOffset(worldBase.xz, uTime, uChop, tang, bino);
 
       vWorldPos = displaced;
-      vNormalW = normalize(cross(bino, tang));
+      vNormalW = normalize(cross(bino, tang) + vec3(0.0, 1e-5, 0.0));
       vCrest = displaced.y;
 
       gl_Position = projectionMatrix * viewMatrix * vec4(displaced, 1.0);
@@ -159,6 +166,9 @@ export function createWaterSystem(scene) {
     uniform vec4 uObstacles[6];
     uniform vec3 uCastTarget;
     uniform float uShowAimReticle;
+    uniform sampler2D uNormalMap;
+    uniform sampler2D uEnvMap;
+    uniform float uHasEnvMap;
 
     varying vec3 vWorldPos;
     varying vec3 vNormalW;
@@ -181,34 +191,18 @@ export function createWaterSystem(scene) {
       return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
     }
 
-    // Analytic gradient from multi-octave wind wavelets & capillary ripples
-    vec2 waveletGradient(vec2 xz, float t) {
-      vec2 g = vec2(0.0);
-      vec2 d0 = normalize(vec2(0.92, 0.39));
-      vec2 d1 = normalize(vec2(-0.62, 0.78));
-      vec2 d2 = normalize(vec2(0.41, -0.91));
-      vec2 d3 = normalize(vec2(-0.88, -0.47));
+    vec2 equirectUv(vec3 dir) {
+      // Match scene.backgroundRotation.y = +PI/2 so u = 0.5 faces -Z
+      vec3 r = vec3(-dir.z, dir.y, dir.x);
+      float u = atan(r.z, r.x) * 0.15915494 + 0.5;
+      float v = asin(clamp(r.y, -0.999, 0.999)) * 0.31830989 + 0.5;
+      return vec2(u, v);
+    }
 
-      g += d0 * cos(dot(xz, d0) * 2.1 + t * 2.2) * 0.085;
-      g += d1 * cos(dot(xz, d1) * 3.8 - t * 2.9) * 0.068;
-      g += d2 * cos(dot(xz, d2) * 7.4 + t * 3.7) * 0.048;
-      g += d3 * cos(dot(xz, d3) * 14.2 - t * 4.5) * 0.028;
-
-      // Fine organic fBm micro-ripples for sparkling specular breakup
-      float e = 0.09;
-      vec2 uv = xz * 1.45 + vec2(t * 0.24, -t * 0.17);
-      float n0 = noise2(uv);
-      float nx = noise2(uv + vec2(e, 0.0));
-      float nz = noise2(uv + vec2(0.0, e));
-      g += vec2(nx - n0, nz - n0) / e * 0.055;
-
-      vec2 uvFine = xz * 4.6 + vec2(-t * 0.35, t * 0.28);
-      float m0 = noise2(uvFine);
-      float mx = noise2(uvFine + vec2(e, 0.0));
-      float mz = noise2(uvFine + vec2(0.0, e));
-      g += vec2(mx - m0, mz - m0) / e * 0.032;
-
-      return g * (0.65 + uChop * 0.45);
+    mat2 rot2(float a) {
+      float c = cos(a);
+      float s = sin(a);
+      return mat2(c, -s, s, c);
     }
 
     void main() {
@@ -216,69 +210,80 @@ export function createWaterSystem(scene) {
       float viewDist = length(viewVec);
       vec3 V = viewVec / max(viewDist, 0.001);
 
-      // Attenuate ultra-fine normals slightly at extreme distance to prevent shimmer aliasing
-      float distAtten = 1.0 / (1.0 + viewDist * 0.022);
-      vec2 wg = waveletGradient(vWorldPos.xz, uTime) * distAtten;
-      vec3 N = normalize(vNormalW + vec3(-wg.x, 0.0, -wg.y));
+      // Multi-angle scrolling normal map layers for zero-grid liquid wavelets
+      float distAtten = 1.0 / (1.0 + viewDist * 0.025);
+      vec2 uvA = vWorldPos.xz * 0.075 + vec2(uTime * 0.028, -uTime * 0.019);
+      vec2 uvB = (rot2(0.65) * vWorldPos.xz) * 0.19 + vec2(-uTime * 0.038, uTime * 0.031);
+      vec2 uvC = (rot2(-0.92) * vWorldPos.xz) * 0.44 + vec2(uTime * 0.052, uTime * 0.041);
 
-      // Beer-Lambert depth absorption from shallow pier zone toward deep fjord
+      vec3 nA = texture2D(uNormalMap, uvA).xyz * 2.0 - 1.0;
+      vec3 nB = texture2D(uNormalMap, uvB).xyz * 2.0 - 1.0;
+      vec3 nC = texture2D(uNormalMap, uvC).xyz * 2.0 - 1.0;
+
+      float chopScale = (0.48 + uChop * 0.42) * distAtten;
+      vec2 rippleTilt = (nA.xy * 0.5 + nB.xy * 0.36 + nC.xy * 0.22) * chopScale;
+      vec3 N = normalize(vNormalW + vec3(-rippleTilt.x, 0.0, -rippleTilt.y) + vec3(0.0, 1e-5, 0.0));
+
+      // Beer-Lambert fjord water depth scattering
       float distFromPier = max(0.0, 5.5 - vWorldPos.z);
       float depthFactor = clamp(distFromPier / 34.0, 0.0, 1.0);
-      vec3 waterBody = mix(uShallowColor, uDeepColor, pow(depthFactor, 0.7));
+      vec3 waterBody = mix(uShallowColor, uDeepColor, pow(max(0.0001, depthFactor), 0.72));
 
-      // Subsurface scatter glow through backlit wave crests
-      float backLight = pow(clamp(dot(V, -uSunDir) * 0.5 + 0.5, 0.0, 1.0), 2.5);
+      // Backlit wave crest subsurface scattering
+      float backLight = pow(max(0.0001, dot(V, -uSunDir) * 0.5 + 0.5), 2.6);
       float crestSSS = smoothstep(-0.04, 0.22, vCrest) * backLight;
-      waterBody += vec3(0.06, 0.36, 0.34) * crestSSS * (0.55 + (1.0 - depthFactor) * 0.45);
+      waterBody += vec3(0.05, 0.32, 0.31) * crestSSS * (0.5 + (1.0 - depthFactor) * 0.5);
 
-      // Subtle animated shallow caustics near pier/shore
-      float caustic = pow(noise2(vWorldPos.xz * 0.72 + vec2(uTime * 0.38, uTime * 0.24)), 3.2);
-      waterBody += vec3(0.08, 0.24, 0.22) * caustic * (1.0 - depthFactor) * 0.75;
+      // Subtle animated shallow caustics near pier
+      float caustic = pow(max(0.0001, noise2(vWorldPos.xz * 0.72 + vec2(uTime * 0.38, uTime * 0.24))), 3.4);
+      waterBody += vec3(0.06, 0.2, 0.19) * caustic * (1.0 - depthFactor) * 0.65;
 
-      // Schlick Fresnel sky reflection
+      // Photographic equirectangular reflection bent across liquid wavelets
       vec3 R = reflect(-V, N);
-      float skyMix = clamp(R.y * 1.45, 0.0, 1.0);
-      vec3 skyRefl = mix(uSkyHorizon, uSkyZenith, pow(skyMix, 0.62));
-
-      if (uAuroraStrength > 0.01) {
-        float aurBand = sin(R.x * 5.2 + uTime * 0.35) * cos(R.z * 3.1 - uTime * 0.22);
-        vec3 aurCol = mix(vec3(0.14, 0.94, 0.66), vec3(0.28, 0.62, 1.0), 0.5 + 0.5 * sin(R.x * 3.0));
-        skyRefl += aurCol * smoothstep(0.12, 0.92, aurBand) * uAuroraStrength * 0.62 * (1.0 - skyMix * 0.38);
+      R.y = max(0.015, abs(R.y));
+      R = normalize(R + vec3(1e-5));
+      vec3 envRefl;
+      if (uHasEnvMap > 0.5) {
+        envRefl = texture2D(uEnvMap, equirectUv(R)).rgb;
+      } else {
+        float skyMix = clamp(R.y * 1.45, 0.0, 1.0);
+        envRefl = mix(uSkyHorizon, uSkyZenith, pow(max(0.0001, skyMix), 0.62));
       }
 
-      float F0 = 0.025;
+      // Schlick Fresnel (F0 = 0.02 for water)
+      float F0 = 0.02;
       float cosTheta = max(dot(N, V), 0.0);
-      float fresnel = F0 + (1.0 - F0) * pow(1.0 - cosTheta, 5.0);
+      float fresnel = F0 + (1.0 - F0) * pow(max(0.0001, 1.0 - cosTheta), 5.0);
 
-      // Crisp multi-lobe sun/moon specular glint path
-      vec3 H = normalize(uSunDir + V);
+      // Crisp HDR specular sun/moon glints (exceeds 1.08 bloom threshold for selective sparkle)
+      vec3 H = normalize(uSunDir + V + vec3(1e-5));
       float ndh = max(dot(N, H), 0.0);
-      float specSparkle = pow(ndh, 520.0) * 3.8;
-      float specTight = pow(ndh, 110.0) * 0.85;
-      float specBroad = pow(ndh, 22.0) * 0.16;
+      float specSparkle = pow(max(0.0001, ndh), 640.0) * 5.2;
+      float specTight = pow(max(0.0001, ndh), 140.0) * 0.95;
+      float specBroad = pow(max(0.0001, ndh), 24.0) * 0.14;
       vec3 sunGlint = uSunColor * (specSparkle + specTight + specBroad);
 
-      vec3 color = mix(waterBody, skyRefl, clamp(fresnel * 0.92 + 0.05, 0.0, 0.96)) + sunGlint;
+      vec3 color = mix(waterBody, envRefl * 1.05, clamp(fresnel * 0.94 + 0.04, 0.0, 0.96)) + sunGlint;
 
-      // Organic shoreline, obstacle collar, and wave-crest foam
-      float foamNoise = noise2(vWorldPos.xz * 1.85 + vec2(uTime * 0.22, -uTime * 0.14));
-      float foamDetail = smoothstep(0.38, 0.78, foamNoise * 0.65 + noise2(vWorldPos.xz * 4.5) * 0.35);
+      // Organic shoreline, rock-collar, and crest foam
+      float foamNoise = noise2(vWorldPos.xz * 2.1 + vec2(uTime * 0.22, -uTime * 0.14));
+      float foamDetail = smoothstep(0.36, 0.78, foamNoise * 0.62 + noise2(vWorldPos.xz * 5.2) * 0.38);
 
-      float shoreMask = 1.0 - smoothstep(0.0, 4.4, abs(vWorldPos.z - 5.2));
+      float shoreMask = 1.0 - smoothstep(0.0, 4.2, abs(vWorldPos.z - 5.2));
       float obstacleFoam = 0.0;
       for (int k = 0; k < 6; k++) {
         vec4 obs = uObstacles[k];
         if (obs.w > 0.5) {
           float od = length(vWorldPos.xz - obs.xy) - obs.z;
-          float band = 1.0 - smoothstep(-0.2, 2.3, od);
-          obstacleFoam = max(obstacleFoam, band * 0.85);
+          float band = 1.0 - smoothstep(-0.25, 2.1, od);
+          obstacleFoam = max(obstacleFoam, band * 0.88);
         }
       }
 
-      float crestFoam = smoothstep(0.14, 0.27, vCrest) * 0.28;
-      float totalFoam = clamp((shoreMask * 0.5 + obstacleFoam + crestFoam) * foamDetail, 0.0, 0.88);
+      float crestFoam = smoothstep(0.15, 0.28, vCrest) * 0.22;
+      float totalFoam = clamp((shoreMask * 0.45 + obstacleFoam + crestFoam) * foamDetail, 0.0, 0.85);
 
-      // Crisp concentric expanding ripples around bobber & breaching fish
+      // Crisp 3-ring expanding ripples around bobber & breaching fish
       float rippleGlow = 0.0;
       for (int r = 0; r < 8; r++) {
         vec4 rip = uRipples[r];
@@ -286,14 +291,15 @@ export function createWaterSystem(scene) {
         if (age > 0.0 && age < 4.5 && rip.w > 0.0) {
           float d = length(vWorldPos.xz - rip.xy);
           float rad = age * 4.4;
-          float ring1 = exp(-pow(d - rad, 2.0) * 26.0) * exp(-age * 0.85) * rip.w;
-          float ring2 = exp(-pow(d - rad * 0.66, 2.0) * 34.0) * exp(-age * 0.95) * rip.w * 0.82;
-          float ring3 = exp(-pow(d - rad * 0.36, 2.0) * 42.0) * exp(-age * 1.1) * rip.w * 0.65;
+          float ring1 = exp(-pow(d - rad, 2.0) * 28.0) * exp(-age * 0.85) * rip.w;
+          float ring2 = exp(-pow(d - rad * 0.66, 2.0) * 36.0) * exp(-age * 0.95) * rip.w * 0.8;
+          float ring3 = exp(-pow(d - rad * 0.36, 2.0) * 44.0) * exp(-age * 1.1) * rip.w * 0.62;
           rippleGlow += ring1 + ring2 + ring3;
         }
       }
-      totalFoam = clamp(totalFoam + rippleGlow * 0.9, 0.0, 0.96);
-      color = mix(color, vec3(0.91, 0.96, 0.99) + uSunColor * 0.14, totalFoam);
+      totalFoam = clamp(totalFoam + rippleGlow * 0.88, 0.0, 0.94);
+      vec3 foamTint = mix(vec3(0.86, 0.92, 0.96), envRefl * 0.7 + 0.35, 0.35);
+      color = mix(color, foamTint, totalFoam);
 
       // Subtle aim reticle ring when ready to cast
       if (uShowAimReticle > 0.5) {
@@ -303,9 +309,16 @@ export function createWaterSystem(scene) {
         color += vec3(0.45, 0.88, 0.95) * (aimRing * 0.65 + aimDot);
       }
 
-      // Exponential squared atmospheric fog matching scene FogExp2
+      // Smooth horizon fade blending far water edge seamlessly into panorama shoreline
       float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * viewDist * viewDist);
-      color = mix(color, uFogColor, clamp(fogFactor, 0.0, 1.0));
+      float horizonFade = smoothstep(55.0, 145.0, viewDist);
+      float blendAmt = clamp(max(fogFactor, horizonFade), 0.0, 1.0);
+      vec3 horizonDir = normalize(vec3(vWorldPos.x, 0.002, vWorldPos.z - 25.0));
+      vec3 horizonCol = uHasEnvMap > 0.5
+        ? texture2D(uEnvMap, equirectUv(horizonDir)).rgb
+        : uFogColor;
+      vec3 farBlend = mix(uFogColor, horizonCol, 0.78);
+      color = mix(color, farBlend, blendAmt);
 
       gl_FragColor = vec4(color, 1.0);
       #include <tonemapping_fragment>
@@ -353,6 +366,12 @@ export function createWaterSystem(scene) {
       uniforms.uAuroraStrength.value = mood.auroraStrength;
       uniforms.uFogColor.value.setHex(mood.fogColor);
       uniforms.uFogDensity.value = mood.fogDensity;
+
+      const skyTex = pbrAssets.skies[mood.id];
+      if (skyTex) {
+        uniforms.uEnvMap.value = skyTex;
+        uniforms.uHasEnvMap.value = 1.0;
+      }
 
       const elev = mood.sunElevation;
       const azim = mood.sunAzimuth;

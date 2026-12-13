@@ -129,7 +129,7 @@ function createFinTexture(finColor) {
   return tex;
 }
 
-function createFishMesh(species, isSilhouette = false) {
+function createFishMesh(species, isSilhouette = false, pbrAssets = null) {
   const group = new THREE.Group();
   const shapeType = species.shape;
 
@@ -170,7 +170,7 @@ function createFishMesh(species, isSilhouette = false) {
     const t = x + 0.5; // 0 snout -> 1 tail
     // Sleek hydrodynamic fusiform profile tapering cleanly to caudal peduncle
     let profile = Math.sin(Math.pow(t, 0.66) * Math.PI);
-    profile = Math.max(0.11, profile);
+    profile = Math.max(0.16, profile);
     if (t > 0.72) {
       const tailTaper = (t - 0.72) / 0.28;
       profile *= 1.0 - tailTaper * 0.48;
@@ -183,27 +183,57 @@ function createFishMesh(species, isSilhouette = false) {
     z = z * width * (0.38 + profile * 0.94);
     pos.setXYZ(i, x, y, z);
 
-    uv.setXY(i, t, 0.5 + pos.getY(i) / Math.max(0.05, height));
+    const uCoord =
+      t < 0.16
+        ? THREE.MathUtils.clamp(0.24 - (0.16 - t) * 0.4, 0.15, 0.35)
+        : THREE.MathUtils.clamp((t - 0.16) * 1.05 + 0.04, 0.04, 0.99);
+    uv.setXY(
+      i,
+      uCoord,
+      THREE.MathUtils.clamp(0.5 + (pos.getY(i) / Math.max(0.05, height)) * 0.72, 0.02, 0.98)
+    );
   }
   bodyGeo.computeVertexNormals();
 
   // Save neutral undeformed vertex positions for fluid S-curve spine animation
   const basePositions = new Float32Array(pos.array);
 
-  const bodyMat = isSilhouette
-    ? new THREE.MeshStandardMaterial({
-        color: 0x0b1721,
-        roughness: 0.45,
-        transparent: true,
-        opacity: 0.86,
-      })
-    : new THREE.MeshPhysicalMaterial({
-        map: createFishSkinTexture(species),
-        roughness: 0.18,
-        metalness: 0.16,
-        clearcoat: 0.94,
-        clearcoatRoughness: 0.1,
+  let bodyMat;
+  if (isSilhouette) {
+    bodyMat = new THREE.MeshStandardMaterial({
+      color: 0x0b1721,
+      roughness: 0.45,
+      transparent: true,
+      opacity: 0.86,
+    });
+  } else {
+    const tint =
+      species.id === 'crown-salmon'
+        ? new THREE.Color(0xffffff)
+        : new THREE.Color(species.colors.flank).lerp(new THREE.Color(0xffffff), 0.55);
+
+    bodyMat = new THREE.MeshPhysicalMaterial({
+      color: tint,
+      map: pbrAssets?.fishSalmon?.map ?? createFishSkinTexture(species),
+      normalMap: pbrAssets?.fishSalmon?.normalMap ?? null,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughnessMap: pbrAssets?.fishSalmon?.roughnessMap ?? null,
+      roughness: 0.34,
+      metalness: 0.14,
+      clearcoat: 0.45,
+      clearcoatRoughness: 0.24,
+      envMapIntensity: 0.95,
+    });
+
+    if (pbrAssets && !pbrAssets.fishSalmon.map) {
+      pbrAssets.ready.then(() => {
+        bodyMat.map = pbrAssets.fishSalmon.map;
+        bodyMat.normalMap = pbrAssets.fishSalmon.normalMap;
+        bodyMat.roughnessMap = pbrAssets.fishSalmon.roughnessMap;
+        bodyMat.needsUpdate = true;
       });
+    }
+  }
 
   const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
   bodyMesh.castShadow = !isSilhouette;
@@ -357,12 +387,12 @@ function applySpineFlexion(fishMesh, phase, waveAmp, archAmount = 0) {
   tailPivot.rotation.y = -dWave * 0.55;
 }
 
-export function createFishAndSplashSystem(scene) {
+export function createFishAndSplashSystem(scene, pbrAssets) {
   const fishCache = new Map();
 
   function getOrBuildFish(species) {
     if (!fishCache.has(species.id)) {
-      fishCache.set(species.id, createFishMesh(species, false));
+      fishCache.set(species.id, createFishMesh(species, false, pbrAssets));
     }
     return fishCache.get(species.id);
   }
