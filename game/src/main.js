@@ -1,0 +1,233 @@
+import * as THREE from 'three';
+import { FjordAudio } from './audio.js';
+import { PHYSICS } from './config.js';
+import { createCameraFeel } from './feel.js';
+import { createFishAndSplashSystem } from './fish-models.js';
+import { createHud } from './hud.js';
+import { applyShotIfRequested } from './shots.js';
+import { FISH_BEHAVIOR, FishingSimulation, STATES } from './simulation.js';
+import { createEnvironment } from './sky-environment.js';
+import { createTackleRig } from './tackle-rig.js';
+import { createWaterSystem, sampleWaveHeight } from './water-shader.js';
+
+const canvas = document.getElementById('viewport');
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  powerPreference: 'high-performance',
+  preserveDrawingBuffer: true,
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.06;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 320);
+
+const params = new URLSearchParams(window.location.search);
+const seed = Number(params.get('seed')) || 1;
+const sim = new FishingSimulation(seed);
+const audio = new FjordAudio();
+
+const env = createEnvironment(scene, renderer);
+const water = createWaterSystem(scene);
+const tackle = createTackleRig(scene);
+const fishSys = createFishAndSplashSystem(scene);
+const feel = createCameraFeel(camera);
+const hud = createHud(sim, audio, () => hud.refreshStatic());
+
+env.applyMood(sim.getMood());
+env.applySpot(sim.getSpot());
+
+// Wire simulation events to 3D effects, camera feel, and Web Audio
+let elapsedSimTime = 0;
+
+sim.onEvent((type, payload) => {
+  if (type === 'spot_change') {
+    env.applySpot(payload.spot);
+    hud.refreshStatic();
+  } else if (type === 'mood_change') {
+    env.applyMood(payload.mood);
+    hud.refreshStatic();
+  } else if (type === 'cast') {
+    audio.playCast();
+    feel.triggerFovPunch(-1.8);
+  } else if (type === 'splash') {
+    const wy = sampleWaveHeight(payload.x, payload.z, elapsedSimTime, sim.getSpot().chop);
+    water.addRipple(payload.x, payload.z, elapsedSimTime, payload.strength || 0.9);
+    fishSys.spawnSplash(payload.x, wy, payload.z, 22, payload.strength || 0.85);
+    audio.playSplash(payload.strength || 0.7);
+  } else if (type === 'nibble') {
+    water.addRipple(payload.x, payload.z, elapsedSimTime, 0.55);
+    audio.playNibble();
+  } else if (type === 'bite') {
+    const wy = sampleWaveHeight(payload.x, payload.z, elapsedSimTime, sim.getSpot().chop);
+    water.addRipple(payload.x, payload.z, elapsedSimTime, 1.35);
+    fishSys.spawnSplash(payload.x, wy, payload.z, 26, 0.9);
+    feel.addTrauma(0.32);
+    audio.playBite();
+  } else if (type === 'hookset') {
+    const wy = sampleWaveHeight(payload.x, payload.z, elapsedSimTime, sim.getSpot().chop);
+    water.addRipple(payload.x, payload.z, elapsedSimTime, 1.45);
+    fishSys.spawnSplash(payload.x, wy, payload.z, 34, 1.15);
+    feel.triggerHitstop(0.05);
+    feel.addTrauma(0.5);
+    feel.triggerFovPunch(2.8);
+    audio.playSplash(1.0);
+  } else if (type === 'surge') {
+    water.addRipple(payload.x, payload.z, elapsedSimTime, 1.05);
+    feel.addTrauma(0.3);
+  } else if (type === 'breach') {
+    const wy = sampleWaveHeight(payload.x, payload.z, elapsedSimTime, sim.getSpot().chop);
+    water.addRipple(payload.x, payload.z, elapsedSimTime, 1.5);
+    fishSys.spawnSplash(payload.x, wy, payload.z, 48, 1.3);
+    feel.addTrauma(0.55);
+    feel.triggerFovPunch(2.2);
+    audio.playSplash(1.1);
+  } else if (type === 'catch') {
+    audio.playCatch();
+    feel.addTrauma(0.25);
+    hud.refreshStats();
+  } else if (type === 'snap') {
+    audio.playSnap();
+    feel.addTrauma(0.65);
+    hud.showToast(sim.escapeReason);
+  }
+});
+
+// Input controls (Mouse + Keyboard)
+let lastPointerX = null;
+
+window.addEventListener('pointermove', (e) => {
+  const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+  sim.setAimFromNormalized(nx);
+  if (lastPointerX !== null) {
+    sim.mouseDeltaX += e.clientX - lastPointerX;
+  }
+  lastPointerX = e.clientX;
+});
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || hud.isModalOpen()) return;
+  audio.ensureContext();
+  sim.beginHoldAction();
+});
+
+window.addEventListener('pointerup', (e) => {
+  if (e.button !== 0) return;
+  sim.endHoldAction();
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && hud.isModalOpen()) {
+    hud.setModalOpen(false);
+    return;
+  }
+  if (e.code === 'KeyL' || e.code === 'KeyS') {
+    if (!e.repeat) hud.setModalOpen(!hud.isModalOpen());
+    return;
+  }
+  if (e.code === 'KeyM' && !e.repeat) {
+    audio.toggle();
+    hud.refreshStatic();
+    return;
+  }
+  if (hud.isModalOpen()) return;
+
+  if (e.code === 'Digit1') sim.setSpot(0);
+  else if (e.code === 'Digit2') sim.setSpot(1);
+  else if (e.code === 'Digit3') sim.setSpot(2);
+  else if (e.code === 'KeyT' && !e.repeat) sim.cycleMood();
+  else if (e.code === 'KeyA' || e.code === 'ArrowLeft') sim.steerInput = -1;
+  else if (e.code === 'KeyD' || e.code === 'ArrowRight') sim.steerInput = 1;
+  else if (e.code === 'Space' && !e.repeat) {
+    e.preventDefault();
+    audio.ensureContext();
+    sim.beginHoldAction();
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
+    if (sim.steerInput < 0) sim.steerInput = 0;
+  } else if (e.code === 'KeyD' || e.code === 'ArrowRight') {
+    if (sim.steerInput > 0) sim.steerInput = 0;
+  } else if (e.code === 'Space') {
+    sim.endHoldAction();
+  }
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Check deterministic screenshot stager
+const shotState = applyShotIfRequested(sim, env, water, tackle, fishSys, feel, hud);
+
+const timer = new THREE.Timer();
+timer.connect(document);
+
+let realTime = 0;
+let lastWakeAt = 0;
+
+function renderFrame() {
+  timer.update();
+  const rawDt = Math.min(0.05, timer.getDelta() || 0.016);
+  realTime += rawDt;
+
+  if (shotState) {
+    const t = shotState.fixedTime;
+    const spot = sim.getSpot();
+    const mood = sim.getMood();
+    water.update(t, mood, spot, { x: 0, z: -18 }, false);
+    env.update(t, spot);
+    tackle.update(0.016, t, sim);
+    fishSys.update(0.016, t, sim, camera);
+    feel.update(0.016, t, sim, true);
+    renderer.render(scene, camera);
+    window.__SOLVIK_READY = true;
+    requestAnimationFrame(renderFrame);
+    return;
+  }
+
+  const simDt = feel.consumeSimDt(rawDt);
+  if (simDt > 0) {
+    elapsedSimTime += simDt;
+    sim.step(simDt);
+  }
+
+  // Periodic surface wake ripple while fish is fighting near surface
+  if (sim.state === STATES.FIGHTING && elapsedSimTime - lastWakeAt > 0.38) {
+    lastWakeAt = elapsedSimTime;
+    if (sim.fishBehavior !== FISH_BEHAVIOR.BREACH) {
+      water.addRipple(sim.fishPos.x, sim.fishPos.z, elapsedSimTime, 0.72);
+    }
+    if (sim.holdingAction && sim.tension > 18) {
+      audio.playReelTick(sim.tension);
+    }
+  }
+
+  const spot = sim.getSpot();
+  const mood = sim.getMood();
+  const aimDist = 7.5 + (sim.shop.equipped.rod.castMax - 7.5) * (sim.state === STATES.CHARGING ? sim.chargePower : 0.48);
+  const aimTarget = { x: sim.aimX * PHYSICS.aimSpreadX, z: 2.0 - aimDist };
+  const showReticle = sim.state === STATES.IDLE || sim.state === STATES.CHARGING;
+
+  water.update(elapsedSimTime, mood, spot, aimTarget, showReticle);
+  env.update(elapsedSimTime, spot);
+  tackle.update(rawDt, elapsedSimTime, sim);
+  fishSys.update(rawDt, elapsedSimTime, sim, camera);
+  feel.update(rawDt, realTime, sim, false);
+  hud.update();
+
+  renderer.render(scene, camera);
+  window.__SOLVIK_READY = true;
+  requestAnimationFrame(renderFrame);
+}
+
+renderFrame();
